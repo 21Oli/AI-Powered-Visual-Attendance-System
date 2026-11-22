@@ -851,3 +851,118 @@ def test_unset_environment_origin_list_keeps_the_fail_closed_default(
     monkeypatch.delenv("ATTENDANCE_TRUSTED_ORIGINS", raising=False)
 
     assert load_settings().login_trusted_origins == ()
+
+
+# ---------------------------------------------------------------------------
+# 10. Phase 6 B1: explicit non-loopback bind opt-in
+#     (ATTENDANCE_ALLOW_NON_LOOPBACK_BIND)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _isolate_bind_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never inherit a host-level opt-in: every test in this module starts from
+    the default (disabled), so a developer shell cannot silently change a
+    result. Tests that need it enabled set it explicitly after this runs."""
+    monkeypatch.delenv("ATTENDANCE_ALLOW_NON_LOOPBACK_BIND", raising=False)
+
+
+def test_bind_opt_in_defaults_to_disabled() -> None:
+    """The standalone application default is unchanged: loopback only."""
+    settings = load_settings()
+    assert settings.allow_non_loopback_bind is False
+    assert settings.api_host == "127.0.0.1"
+    assert "ATTENDANCE_ALLOW_NON_LOOPBACK_BIND" not in os.environ
+
+
+def test_non_loopback_bind_is_rejected_when_opt_in_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("API_HOST", "0.0.0.0")
+    with pytest.raises(ConfigError, match="non-loopback binding is forbidden"):
+        load_settings()
+
+
+@pytest.mark.parametrize("value", ["0", "false", "no", "off", "FALSE", " off "])
+def test_non_loopback_bind_is_rejected_when_opt_in_is_disabled(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("API_HOST", "0.0.0.0")
+    monkeypatch.setenv("ATTENDANCE_ALLOW_NON_LOOPBACK_BIND", value)
+    with pytest.raises(ConfigError, match="non-loopback binding is forbidden"):
+        load_settings()
+
+
+@pytest.mark.parametrize("value", ["1", "true", "yes", "on", "TRUE", " on "])
+def test_non_loopback_bind_is_accepted_only_when_opt_in_is_enabled(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("API_HOST", "0.0.0.0")
+    monkeypatch.setenv("ATTENDANCE_ALLOW_NON_LOOPBACK_BIND", value)
+    settings = load_settings()
+    assert settings.api_host == "0.0.0.0"
+    assert settings.allow_non_loopback_bind is True
+
+
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "127.255.0.7", "::1"])
+def test_opt_in_enabled_still_accepts_loopback_values(
+    monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.setenv("API_HOST", host)
+    monkeypatch.setenv("ATTENDANCE_ALLOW_NON_LOOPBACK_BIND", "1")
+    assert load_settings().api_host == host
+
+
+@pytest.mark.parametrize("value", ["", "   ", "2", "tru", "enable", "yesn't"])
+def test_invalid_opt_in_values_fail_closed(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("API_HOST", "127.0.0.1")
+    monkeypatch.setenv("ATTENDANCE_ALLOW_NON_LOOPBACK_BIND", value)
+    with pytest.raises(ConfigError, match="Invalid boolean value"):
+        load_settings()
+
+
+@pytest.mark.parametrize("host", ["example.com", "not-an-address", "", "  "])
+def test_opt_in_does_not_accept_hostnames_or_blank_hosts(
+    monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    """The opt-in relaxes exactly one rule: the loopback requirement."""
+    monkeypatch.setenv("API_HOST", host)
+    monkeypatch.setenv("ATTENDANCE_ALLOW_NON_LOOPBACK_BIND", "1")
+    with pytest.raises(ConfigError):
+        load_settings()
+
+
+def test_opt_in_does_not_bypass_unrelated_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("API_HOST", "0.0.0.0")
+    monkeypatch.setenv("ATTENDANCE_ALLOW_NON_LOOPBACK_BIND", "1")
+    monkeypatch.setenv("API_PORT", "70000")
+    with pytest.raises(ConfigError):
+        load_settings()
+
+    monkeypatch.setenv("API_PORT", "8000")
+    monkeypatch.setenv("DEBUG", "maybe")
+    with pytest.raises(ConfigError):
+        load_settings()
+
+    monkeypatch.setenv("DEBUG", "false")
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("ATTENDANCE_TRUSTED_ORIGINS", "*")
+    with pytest.raises(ConfigError):
+        load_settings()
+
+
+def test_direct_construction_needs_the_explicit_flag_for_non_loopback() -> None:
+    with pytest.raises(ConfigError, match="non-loopback binding is forbidden"):
+        AppSettings(api_host="0.0.0.0")
+
+    settings = AppSettings(api_host="0.0.0.0", allow_non_loopback_bind=True)
+    assert settings.api_host == "0.0.0.0"
+
+
+def test_opt_in_flag_must_be_a_real_bool() -> None:
+    with pytest.raises(ConfigError, match="allow_non_loopback_bind must be a bool"):
+        AppSettings(api_host="127.0.0.1", allow_non_loopback_bind=1)  # type: ignore[arg-type]

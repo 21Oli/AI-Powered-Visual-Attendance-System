@@ -1337,7 +1337,8 @@ def build_server_config(settings: AppSettings):
 
     The host/port are the already-validated ``settings.api_host`` /
     ``settings.api_port`` values — passed through unchanged so that
-    ``src.config`` remains the single loopback validation source.
+    ``src.config`` remains the single bind-validation source (loopback-only
+    unless ``ATTENDANCE_ALLOW_NON_LOOPBACK_BIND`` was explicitly enabled).
     Returns a ``uvicorn.Config``; uvicorn is imported lazily so that
     importing :mod:`src.api` stays free of the server runtime.
     """
@@ -1369,7 +1370,7 @@ def run_server(
     *,
     startup_verifier: Callable[[AppSettings], None] | None = None,
 ) -> None:
-    """Run the settings-driven loopback server to completion (guarded).
+    """Run the settings-driven server to completion (loopback-only by default).
 
     The Windows single-process startup guard
     (:func:`src.api_guard.acquire_startup_guard`) is acquired **before** any

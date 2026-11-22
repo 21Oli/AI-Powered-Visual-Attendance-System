@@ -17,17 +17,26 @@ writer startup (`src/audit_writer.py`) and the three-mode read-only verifier
 (`tools/audit_verify.py`). **P5.5.8 is implemented and awaiting review** (exclusion
 sweep, failure/recovery regression, bounded concurrency/rotation soak,
 documentation reconciliation and the evidence pack). **P5.6 (user administration and
-first-Admin provisioning) is implemented and awaits independent review**: the
-service/repository invariants, the four Admin-only endpoints, the CLI
+first-Admin provisioning) is implemented and accepted by the owner** with the
+real-PostgreSQL concurrency verification recorded as **BLOCKED and not passed**:
+the service/repository invariants, the four Admin-only endpoints, the CLI
 provisioner and the offline test suites exist, but the PostgreSQL concurrency
 suite is **blocked** because the dedicated test database does not contain the
 `app_user` table (migrations were deliberately not executed). **P5.7 and P5.8 are
-implemented and committed** (`246a2f6`, `490ca2a`). **P5.9 is implemented and its
-integrated review is complete, awaiting independent review and owner
-acceptance** — one audit-correlation defect was found and fixed, and the
+implemented and committed** (`246a2f6`, `490ca2a`) and were accepted as part of the
+same Phase 5 owner acceptance. **P5.9 is implemented and its integrated review is
+complete** — one audit-correlation defect was found and fixed — and the
 real-PostgreSQL concurrency verification remains blocked
-(`docs/P5_9_PHASE5_FINAL_ACCEPTANCE.md`). Phase 5 is **not** complete and **not**
-accepted; no milestone's "implemented" status implies acceptance.**
+(`docs/P5_9_PHASE5_FINAL_ACCEPTANCE.md`). **Phase 5 was accepted by the owner as a
+whole on 2026-11-20**, with that BLOCKED verification and the disclosed product
+limitations accepted as out of scope; the record is
+`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`. Acceptance does not convert any BLOCKED
+or unverified item into a pass, and no milestone's "implemented" status alone
+implies acceptance. **Phase 6 is implemented offline** (backend and frontend
+Dockerfiles, `docker-compose.yml`, `.dockerignore`, placeholder-only env template,
+deployment documentation and acceptance evidence) and is **not accepted**; Phase 7
+has not been started. See `docs/PHASE6_DOCKER_DEPLOYMENT.md` and
+`docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md`.**
 
 Phase 5 adds operator accounts, sessions and role-based access to the
 attendance system. It is delivered as small, separately reviewable steps. This
@@ -45,12 +54,12 @@ Phase 5 covers:
 * the same-origin BFF transport and process-local login throttling;
 * role-based authorization for the existing attendance and employee APIs;
 * an append-only audit journal for security events (P5.5, not started);
-* user administration with secure first-Admin provisioning (P5.6, implemented
-  and awaiting review);
+* user administration with secure first-Admin provisioning (P5.6, implemented;
+  accepted by the owner with its PostgreSQL concurrency verification BLOCKED);
 * the frontend sign-in flow (P5.7, implemented) and role-aware UI (P5.8,
-  implemented and awaiting review);
-* the final Phase 5 security review and acceptance (P5.9, review complete and
-  awaiting owner acceptance).
+  implemented), both accepted as part of Phase 5;
+* the final Phase 5 security review and acceptance (P5.9, review complete; Phase 5
+  accepted by the owner on 2026-11-20 with disclosed limitations).
 
 It does **not** change employee or attendance-journal semantics, does not add an
 audit **table** (P5.5's journal is a separate append-only JSONL file, not a
@@ -65,10 +74,11 @@ relational table), and does not introduce biometric storage of any kind.
 | P5.3 | Authentication primitives: Argon2id hashing, opaque session tokens, session lifecycle | Completed (offline) |
 | P5.4 | Authentication API: session service integration, login/logout, `/auth/me`, BFF, login throttling, backend RBAC (sub-milestones P5.4.1–P5.4.10, §8) | Completed offline through P5.4.10 and accepted (committed in `b0583df`) |
 | P5.5 | Audit journal and security-event auditing (§9, `docs/AUDIT_JOURNAL_DESIGN.md`) | P5.5.1 design approved; P5.5.2 primitives, P5.5.3 writer, P5.5.4 service and P5.5.5 route integration **implemented, awaiting review**; P5.5.6 verifier CLI **accepted (committed `87c73e5`)**; P5.5.7.2 manifest schema/integrity **accepted**; P5.5.7 manifest persistence, rotation, recovery, retention and manifest-aware verification **implemented, awaiting review**; P5.5.8 not started |
-| P5.6 | User administration and secure first-Admin provisioning (§10) | **Implemented, awaiting independent review**; real-PostgreSQL concurrency scenarios **blocked** (test database lacks `app_user`/`user_session`) |
-| P5.7 | Frontend authentication and session integration (§10.2, `docs/P5_7_FRONTEND_AUTHENTICATION.md`) | **Implemented, awaiting review** — login page, session restoration, protected routes, sign-out; offline tests, lint, typecheck and production build green |
-| P5.8 | Role-aware UI and frontend security hardening (§10, `docs/P5_8_ROLE_AWARE_UI_SECURITY.md`) | **Implemented, awaiting review** — mirrored permission model, navigation and action gating, access-denied screen, 401/403/503 handling; offline tests, lint, typecheck and production build green. User-administration and audit screens deliberately not built |
-| P5.9 | Final security regression, integration review and Phase 5 acceptance (§10) | **Implemented, awaiting independent review and owner acceptance** — review complete, one audit-correlation defect found and fixed, real-PostgreSQL verification still **BLOCKED**; Phase 5 is **not** accepted (`docs/P5_9_PHASE5_FINAL_ACCEPTANCE.md`) |
+| P5.6 | User administration and secure first-Admin provisioning (§10) | **Implemented; accepted by the owner** with real-PostgreSQL concurrency scenarios **BLOCKED and not passed** (test database lacks `app_user`/`user_session`) |
+| P5.7 | Frontend authentication and session integration (§10.2, `docs/P5_7_FRONTEND_AUTHENTICATION.md`) | **Implemented and accepted as part of Phase 5** — login page, session restoration, protected routes, sign-out; offline tests, lint, typecheck and production build green |
+| P5.8 | Role-aware UI and frontend security hardening (§10, `docs/P5_8_ROLE_AWARE_UI_SECURITY.md`) | **Implemented and accepted as part of Phase 5** — mirrored permission model, navigation and action gating, access-denied screen, 401/403/503 handling; offline tests, lint, typecheck and production build green. User-administration and audit screens deliberately not built |
+| P5.9 | Final security regression, integration review and Phase 5 acceptance (§10) | **Implemented; review complete** — one audit-correlation defect found and fixed, real-PostgreSQL verification still **BLOCKED**. Phase 5 was **accepted by the owner** on 2026-11-20 with disclosed limitations (`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`, `docs/P5_9_PHASE5_FINAL_ACCEPTANCE.md`) |
+| P6 | Docker, containerization and deployment readiness (§11) | **Implemented; B1 resolved in source; NOT accepted** — Dockerfiles, Compose, `.dockerignore`, placeholder env template, deployment docs and acceptance evidence. B1 resolved by the explicit, default-off `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND` opt-in, which lets the Compose backend bind `0.0.0.0` while publishing no host port. Docker build/runtime not run here (`docs/PHASE6_DOCKER_DEPLOYMENT.md`, `docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md`) |
 
 Each milestone is gated on owner review of the previous one. No milestone
 starts early, and no milestone may require a live database or secrets without a
@@ -678,11 +688,15 @@ Phase 5 acceptance).
 
 ## 10. P5.6–P5.9 — subsequent milestones
 
-P5.6–P5.8 are implemented and committed, and P5.9's integrated review is
-complete; **none of them is accepted**, and Phase 6/7 is not started and may not
-be pulled forward without a separate owner instruction.
+P5.6–P5.9 are implemented and committed, and P5.9's integrated review is complete.
+**Phase 5 as a whole was accepted by the owner on 2026-11-20**, with the
+real-PostgreSQL concurrency verification for P5.6 recorded as **BLOCKED** and the
+disclosed product limitations accepted as out of Phase 5 scope
+(`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`). Phase 6 is implemented offline and is
+**not accepted**; Phase 7 is not started and may not be pulled forward without a
+separate owner instruction.
 
-### 10.1 P5.6 — User administration and secure first-Admin provisioning (implemented, awaiting review)
+### 10.1 P5.6 — User administration and secure first-Admin provisioning (accepted by the owner; PostgreSQL concurrency verification BLOCKED)
 
 **Scope delivered**
 
@@ -976,9 +990,10 @@ be pulled forward without a separate owner instruction.
 
 ### 10.2 P5.7–P5.9
 
-**P5.7 — Frontend authentication and session integration — implemented,
-awaiting review** (authorized by the owner on 2026-11-20 after accepting P5.6
-with its PostgreSQL concurrency verification recorded as BLOCKED). Delivered:
+**P5.7 — Frontend authentication and session integration — implemented and
+accepted as part of Phase 5** (authorized by the owner on 2026-11-20 after
+accepting P5.6 with its PostgreSQL concurrency verification recorded as BLOCKED).
+Delivered:
 the `/login` page, a single auth state model (`loading` / `authenticated` /
 `unauthenticated` / `error`) with one `/me` request per page load, session
 restoration after refresh, a client-side guard on the `(dashboard)` route group,
@@ -991,8 +1006,8 @@ second cookie was widened. Offline verification: 541 frontend tests pass across
 `tsc --noEmit` clean, `next build` succeeds. No live backend, browser session or production deployment was
 exercised. Details and limitations: `docs/P5_7_FRONTEND_AUTHENTICATION.md`.
 
-**P5.8 — Role-aware UI and frontend security hardening — implemented, awaiting
-review.** Delivered: one presentation-layer mirror of the P5.4.10 matrix
+**P5.8 — Role-aware UI and frontend security hardening — implemented and
+accepted as part of Phase 5.** Delivered: one presentation-layer mirror of the P5.4.10 matrix
 (`src/lib/authz/permissions.ts`) with fail-closed lookups for unknown roles and
 permissions, a single `useAuthorization()` entry point, permission-filtered
 navigation (desktop and drawer from the same table), `RequirePermission` page
@@ -1009,8 +1024,8 @@ verification is still BLOCKED) and no audit view (`audit:read` guards no
 endpoint, so a page would be inventing a capability). No live backend, browser
 or deployment was exercised. Details: `docs/P5_8_ROLE_AWARE_UI_SECURITY.md`.
 
-**P5.9 — Final security regression and Phase 5 acceptance — review complete,
-awaiting owner acceptance (2026-11-20).** Delivered: an integrated review of
+**P5.9 — Final security regression and Phase 5 acceptance — review complete and
+then owner-accepted (2026-11-20).** Delivered: an integrated review of
 authentication, backend RBAC, the proxy allowlist, the audit journal and
 rotation, user administration, the admin invariant and database guards, and the
 P5.7/P5.8 frontend layers; the full backend suite (**4006 passed, 40 skipped**),
@@ -1038,5 +1053,67 @@ than changed, because both would alter the approved audit event matrix.
 **P5.9 did not:** add endpoints, expand the proxy allowlist, execute migrations
 or SQL, create roles, connect to a database, stage/commit Git, or claim live
 browser/camera/deployment verification. Real-PostgreSQL concurrency
-verification for P5.6 remains **BLOCKED** and is recorded as such. Phase 5 is
-**not** accepted; the acceptance decision is the owner's.
+verification for P5.6 remains **BLOCKED** and is recorded as such. Phase 5 was
+**accepted by the owner** on 2026-11-20 with that BLOCKED verification and the
+disclosed limitations; the decision is recorded in
+`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`, not inferred from this plan.
+
+## 11. Phase 6 — Docker, containerization and deployment readiness (implemented, **not accepted**)
+
+Phase 6 was authorized by the owner on 2026-11-20 after Phase 5 was accepted with
+its disclosed limitations. It is implemented offline and is **not accepted**;
+owner acceptance is a separate decision and Phase 7 has not been started.
+
+**Delivered**
+
+* `backend/Dockerfile` — `python:3.14-slim`, dependencies from `requirements.txt`
+  in an isolated venv, non-root runtime user, `tools/run_api.py` as the entrypoint
+  (settings → platform guard → G2/G8 schema gate → Uvicorn), health check on
+  `/api/v1/health`.
+* `backend/docker-entrypoint.sh` — exec-form startup that preserves the existing
+  startup contract and adds no migration step.
+* `frontend/Dockerfile` — multi-stage `node:20.9-bookworm` build, `npm run build`
+  then `npm run start`, non-root runtime user, `BACKEND_BASE_URL` server-side only.
+* `docker-compose.yml` — `frontend`, `backend` and `db`; one internal bridge
+  network; separate named volumes for attendance, audit, embeddings, models and
+  database data; backend and PostgreSQL not published to the host by default;
+  restart policy `unless-stopped`.
+* `.dockerignore` — keeps `.env`, virtualenvs, `node_modules`, build output, Git
+  metadata, data directories and secrets out of the image context.
+* `.env.example` — placeholders only, no credential values.
+* `docs/PHASE6_DOCKER_DEPLOYMENT.md` (16 sections plus the acceptance-status
+  section) and `docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md`.
+
+**Preserved invariants**
+
+* The attendance journal stays a JSONL file and the audit journal a separate JSONL
+  file with its manifest and archives; no attendance or embedding **table** was
+  added, and biometric data stays in local files.
+* PostgreSQL remains identity/session/employee metadata only.
+* No automatic migration on container start; V002 stays operator-applied outside
+  the serving container.
+* No `NEXT_PUBLIC_` secret, no second authentication mechanism, no widened proxy
+  allowlist, no debug mode in a production image.
+* PostgreSQL is not published by default; the backend is internal-only.
+
+**Not verified / not done**
+
+* `docker compose config` **was** run against `.env.example`: exit 0, no warnings.
+  Docker image builds and container runtime checks were **not run** — no Docker
+  daemon was reachable in this environment (only the Compose CLI was present).
+* **B1 (resolved in source, pending review):** `src/config.py` accepts only a
+  loopback `API_HOST` unless `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND` is explicitly
+  enabled (strict boolean, off by default, invalid values rejected). The Compose
+  backend sets it to `1` with `API_HOST=0.0.0.0` and publishes no host port; the
+  standalone default stays loopback-only
+  (`docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md` §2–§3).
+* No database connection, migration, SQL execution, role creation or grant was
+  performed.
+* Real-PostgreSQL Tier-2 concurrency verification (P5.6) remains **BLOCKED**.
+* No camera, biometric pipeline, browser login or production deployment was
+  exercised.
+* TLS termination, reverse-proxy hardening and secret management remain
+  deployment prerequisites, not deliverables of this phase.
+
+Recommendation recorded in the two Phase 6 documents: **B1 RESOLVED — READY FOR
+REVIEW**. Evidence: `docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md`.

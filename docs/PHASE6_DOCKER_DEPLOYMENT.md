@@ -1,0 +1,664 @@
+# Phase 6 — Docker, Containerization & Deployment Readiness
+
+**Status:** implemented; **B1 resolved in source** by an explicit, default-off non-loopback bind opt-in (§2.1); **not accepted** — B1 awaits owner review, and Docker builds/runtime remain unverified.
+**Recommendation:** B1 RESOLVED — READY FOR REVIEW. The artifacts are complete and every runnable check passed; the container path itself is still unexecuted.
+**Do not mark Phase 6 accepted here.** Owner acceptance is a separate decision.
+
+**Source of truth:** the repository files this document describes. Every command, path, port and variable below was inspected from actual source, not assumed. Where a value is not determinable from the source, it is stated as “to be set by the operator” and never invented.
+
+## 1. Phase 6 overview
+
+Phase 6 makes the existing application runnable as containers and describable as a service topology, without changing application behavior, auth, RBAC, cookies, audit behavior, schema, journal semantics, or biometric handling.
+
+In scope for this phase:
+
+- A production-oriented backend image for the FastAPI service (`tools/run_api.py` → `src.api.run_server` over Uvicorn).
+- A production-oriented frontend image for the Next.js dashboard (`frontend/`).
+- A Docker Compose topology that wires frontend, backend, and PostgreSQL.
+- Persistent-volume design for attendance journal, audit journal/archive, embeddings, and models.
+- An offline-safe database/migration procedure that does not auto-run migrations on container start.
+- Health, logging, shutdown, and security review tied to the existing implementation.
+- A documented recommendation and acceptance evidence.
+
+**Explicitly out of scope / not changed:**
+
+- No `NEXT_PUBLIC_` secrets; no new auth mechanism; no second proxy.
+- No attendance/embedding tables in PostgreSQL; no biometric data in PostgreSQL.
+- No automatic audit rotation/truncation; no immutable-audit claim.
+- No Redis, Nginx, Kubernetes, or other infrastructure: none of those is justified by the existing single-process API + same-origin BFF.
+- No database connection, migration execution, role creation, or credential handling by this phase.
+- Real-PostgreSQL Tier-2 concurrency verification remains BLOCKED and is not reclassified.
+
+## 2. Deployment architecture
+
+```
+Internet / LAN
+  │
+  ▼
+[ Reverse proxy / TLS terminator ]   ◄─ not implemented by this phase; documented as a prerequisite (§15)
+  │  binds public-facing HTTPS, terminates TLS, forwards to frontend
+  │
+  ▼
+frontend container        (Next.js production server, port 3000 internal)
+  │  serves / , /login, /overview, /employees, /attendance, /system-status
+  │  same-origin BFF at /api/backend/* and /api/v1/auth/*
+  │  server-only BACKEND_BASE_URL → backend container
+  │
+  ▼  (internal Docker network only)
+backend container         (FastAPI / Uvicorn, port 8000 internal)
+  │  /api/v1/health, /auth/login, /auth/logout, /auth/me,
+  │  /employees/*, /attendance/*, /users/*
+  │  lazy psycopg to PostgreSQL (ATTENDANCE_DATABASE_URL)
+  │  writes JSONL attendance journal, audit journal, logs
+  │
+  ▼  (internal Docker network only)
+postgres container        (PostgreSQL, port 5432 internal)
+  │  app_user / user_session (V002), employee metadata
+  │  NOT exposed to host unless operator explicitly publishes it
+```
+
+Key points from the existing implementation:
+
+- The frontend is the only public entry point **in this topology**. The backend listens only on the internal network and is not published to the host.
+- Backend-to-frontend communication is same-origin from the browser’s view; the frontend proxy is the only browser-visible API surface.
+- Backend-to-database communication uses `psycopg` over `ATTENDANCE_DATABASE_URL`; the test DSN is never used for application connections.
+- Startup for the backend is `tools/run_api.py`, which runs the Windows single-process startup guard and G2/G8 schema gate before importing Uvicorn. In a container, the platform-related guard is bypassed (documented, not removed), but the G2/G8 gate stays.
+
+### 2.1 B1 — loopback-only bind vs. the container topology (resolved by opt-in)
+
+`src/config.py` (`_validate_api_host_value`) accepts only `localhost`, a
+`127.0.0.0/8` address or `::1`, and raises `ConfigError` for anything else;
+`tests/test_config.py` and `tests/test_api.py` pin that behaviour (184 tests, exit
+0 on this pass). The guard is an approved Phase 3 invariant — the API is never
+network-exposed — not an oversight.
+
+A process bound to the loopback address inside its own container is reachable
+only from that container's network namespace. The frontend container therefore
+cannot open `http://backend:8000`, and setting `API_HOST=0.0.0.0` does not fix
+it: the backend fails its own startup validation and exits instead of serving.
+
+Consequence (as found): the three-container topology could not carry traffic from
+`frontend` to `backend`, because the backend refused to start with
+`API_HOST=0.0.0.0`.
+
+**Resolution (B1).** `src/config.py` now exposes exactly one explicit, default-off
+opt-in: `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND`. It is parsed with the project's
+existing strict boolean vocabulary (`1`/`true`/`yes`/`on` versus
+`0`/`false`/`no`/`off`), and an unrecognized value raises `ConfigError` — the
+opt-in is never inferred. Unset means off. The loopback rule, its error messages
+and every other validation rule are unchanged; only the single `is_loopback`
+rejection branch consults the flag. Hostnames and malformed addresses are still
+rejected with the opt-in enabled.
+
+`docker-compose.yml` therefore sets, **for the backend service only**:
+
+```yaml
+API_HOST: "0.0.0.0"
+ATTENDANCE_ALLOW_NON_LOOPBACK_BIND: "1"
+```
+
+The backend still publishes no host port (`expose: 8000` inside the private
+network), so `0.0.0.0` means "all interfaces inside the container network", not
+public exposure. Nothing else in the security model changes: the frontend stays
+the only published service, PostgreSQL stays unpublished, and the BFF allowlist,
+cookies, sessions, origin checks and authentication are untouched.
+
+The standalone application default is unchanged: with the variable unset,
+`API_HOST` must be loopback or startup fails, exactly as in Phase 3. Security
+implications and how to disable the opt-in are in §14.
+
+## 3. Container structure
+
+### 3.1 Backend image
+
+File: `backend/Dockerfile`
+
+Design goals:
+
+- Python base image is pinned/modal enough for repeatable builds, but not over-pinned to a moving micro-tag.
+- Production dependencies come from `requirements.txt` only.
+- No virtual env from the host is copied in.
+- No `.env`, no credentials, no `data/`, no `models/`, no `.pytest_cache`, no `__pycache__` shipping from the build context.
+- Non-root runtime user.
+- Deterministic `pip install` with a pinned `requirements.txt` and a wheels/proxy-friendly default.
+- Entrypoint runs the existing startup script, not an ad-hoc `uvicorn` invocation that would bypass the guard/schema gate.
+
+Notes:
+
+- The backend does **not** auto-apply migrations. It runs the existing `run_server` path, which refuses to serve unless the schema gate passes.
+- Debug mode is not enabled; the app already has `docs_url=None, redoc_url=None, openapi_url=None`.
+- The startup script is Windows-oriented in its local guard (`msvcrt`). The backend image documents the expected production command and the platform differences; it does not silently claim the Windows guard is portable.
+- The image copies `backend/docker-entrypoint.sh`, marks it executable and uses it
+  as `ENTRYPOINT`. No `CMD` is declared, so arguments passed to the image (for
+  example `--print-bind`) reach `tools/run_api.py` unchanged.
+- `HEALTHCHECK` probes `http://localhost:8000/api/v1/health` (liveness only; it is
+  not a readiness or schema check).
+
+### 3.2 Frontend image
+
+File: `frontend/Dockerfile`
+
+Design goals:
+
+- Multi-stage: build with Node, ship a minimal runtime image running the Next.js production server.
+- Use `npm` and `package-lock.json` (or the project’s lockfile) for deterministic build.
+- Build with `npm run build`, run with `npm run start`.
+- Non-root runtime user where supported.
+- `BACKEND_BASE_URL` stays server-side; no `NEXT_PUBLIC_BACKEND_BASE_URL`.
+- No CORS introduced by the container image; CORS behavior is the app’s existing same-origin BFF design.
+
+Notes:
+
+- Next.js production server still needs the backend reachable via `BACKEND_BASE_URL` at runtime. That is a deployment config, not an image secret.
+- The frontend image does not expose the backend. The proxy is the frontend’s route handlers; the backend remains internal.
+- The runtime stage installs **production** dependencies (`npm ci --omit=dev`),
+  because `next start` needs the Next.js binary; it previously shipped without
+  `node_modules`, which would have failed at startup.
+- `next.config.ts` is copied into the runtime stage: the production server reads
+  it at startup.
+- `HEALTHCHECK` probes `http://localhost:3000/`.
+
+### 3.3 Docker Compose
+
+File: `docker-compose.yml`
+
+Services:
+
+- `frontend`
+- `backend`
+- `db`
+
+Networking:
+
+- One internal network for backend↔db and frontend↔backend.
+- Only `frontend` is published to the host, and only the frontend port.
+- The `backend` and `db` services use `expose` only: neither is published to the
+  host. Direct host access requires an explicit override file.
+- `db` has a `pg_isready` healthcheck; `backend` waits for `condition:
+  service_healthy`. That is TCP readiness only — the backend's G2/G8 gate is
+  still the authoritative schema check.
+
+Volumes:
+
+- `attendance-data`
+- `audit-data`
+- `embedding-data`
+- `models-data` (read-only at runtime if models are preloaded; operator supplies them)
+- `db-data`
+
+Environment:
+
+- Each service gets only the variables it needs.
+- No `.env` committed. A `.env.example` with placeholders only is provided.
+
+### 3.4 `.dockerignore`
+
+File: `.dockerignore`
+
+Excludes:
+
+- `.git`, `.venv`, `node_modules`, `.next`, `.freebuff`, build artifacts from other stages, local `data/` trees, `models/` (unless an explicit model-copy stage is used), caches, IDE files, env files.
+
+## 4. Backend build and run instructions
+
+### 4.1 Build
+
+From repository root:
+
+```bash
+docker build -t attendance-backend:latest -f backend/Dockerfile .
+```
+
+### 4.2 Run (standalone)
+
+Standalone run is mainly useful for local validation. The backend still needs PostgreSQL and the environment it expects.
+
+```bash
+docker run --rm \
+  -e APP_ENV=production \
+  -e ATTENDANCE_DATABASE_URL=postgresql://... \
+  -e ATTENDANCE_TEST_DATABASE_URL=postgresql://... \
+  -e BACKEND_BASE_URL=http://host.docker.internal:8000 \
+  -v attendance-data:/app/data/attendance \
+  -v audit-data:/app/data/audit \
+  -v embedding-data:/app/data/embeddings \
+  -v models-data:/app/models:ro \
+  -p 8000:8000 \
+  attendance-backend:latest
+```
+
+Notes:
+
+- Standalone runs are for validation only. Compose is the intended topology.
+- `BACKEND_BASE_URL` is used by the frontend proxy, not by the backend itself. If you run the backend standalone, set it only if something else in your topology needs it.
+- The backend does not write to `data/employees`, `data/face_samples`, or `data/exports` during normal API operation. Those paths exist in the app’s filesystem layout but are not part of the standard API runtime writes.
+
+### 4.3 Startup contract
+
+The container entry point invokes the same startup path as `tools/run_api.py`:
+
+1. Load settings from environment.
+2. Acquire the appropriate single-process guard. In a Linux container the Windows `msvcrt` guard is unavailable by design; the documented production command therefore relies on the rest of the startup gate and on the deployment ensuring one backend process per dataset.
+3. Run the G2/G8 startup schema gate. If it fails, the container exits with the same kind of refusal as the local runner (do not start serving).
+4. Start Uvicorn with the validated loopback binding.
+
+This means the container can refuse to start if configuration or schema is wrong; it does not mean it auto-migrates.
+
+## 5. Frontend build and run instructions
+
+### 5.1 Build
+
+From repository root:
+
+```bash
+docker build -t attendance-frontend:latest -f frontend/Dockerfile .
+```
+
+### 5.2 Run (standalone)
+
+```bash
+docker run --rm \
+  -e BACKEND_BASE_URL=http://backend:8000 \
+  -e NODE_ENV=production \
+  -p 3000:3000 \
+  attendance-frontend:latest
+```
+
+Notes:
+
+- `BACKEND_BASE_URL` is the **internal** backend address when used with Compose.
+- The frontend image does not need database credentials, session secrets, or trusted-origin details at the image level. Those live with the backend/deployment.
+- Development server is not used in the image. The image runs the production server.
+
+## 6. Docker Compose instructions
+
+### 6.1 Start
+
+```bash
+docker compose up --build
+```
+
+or detached:
+
+```bash
+docker compose up --build -d
+```
+
+### 6.2 Stop
+
+```bash
+docker compose down
+```
+
+To also remove volumes (destructive — do not do this on a real data set):
+
+```bash
+docker compose down -v
+```
+
+### 6.3 Topology notes
+
+- `frontend` depends on `backend`.
+- `backend` waits for `db` to report healthy (`pg_isready`), which is TCP
+  readiness only.
+- `depends_on` is an ordering aid, never a readiness proof. The backend’s own
+  startup gate is what actually confirms PostgreSQL schema compatibility before
+  serving.
+- The frontend becomes usable once its production server is listening; it does not gate on database availability because it has no direct database role.
+
+## 7. Environment variable reference
+
+### 7.1 Backend
+
+| Variable | Purpose | Required at runtime? | Notes |
+|---|---|---|---|
+| `APP_ENV` | Environment name used by cookie security and trusted-origin resolution | Recommended | `development`, `testing`, `staging`, `production` |
+| `DEBUG` | Debug flag | Optional | Keep off in production |
+| `DATA_DIR` | Base data directory | Optional | Default `data` relative to project root; in the container the app runs with a fixed layout, so this is usually left at default or overridden explicitly for mounts |
+| `LOG_DIR` | Log directory | Optional | Default `data/logs` |
+| `LOG_LEVEL` | Logging level | Optional | Default `INFO` |
+| `ATTENDANCE_DATABASE_URL` | Application PostgreSQL DSN | Yes (for serving) | Used by G2 gate and by identity/employee repositories |
+| `ATTENDANCE_TEST_DATABASE_URL` | Dedicated test PostgreSQL DSN | Yes (for serving) | Used only for the distinctness check; never for application connections |
+| `ATTENDANCE_TIER2_OPT_IN` | Opt-in flag for Tier-2 verification harnesses | No | Not used by the serving path |
+| `ATTENDANCE_TIER2_CLEANUP_DATABASE_URL` | Cleanup DSN for Tier-2 verification | No | Not used by the serving path |
+| `API_HOST` | Bind address | Optional | Loopback (`localhost`, `127.0.0.0/8`, `::1`) unless the opt-in below is enabled; a non-loopback address otherwise fails startup (see §2.1) |
+| `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND` | Explicit opt-in permitting a non-loopback `API_HOST` | No | Off when unset. Strict boolean: `1`/`true`/`yes`/`on` enable it, `0`/`false`/`no`/`off` keep loopback-only, anything else is a `ConfigError`. The Compose backend sets `1` because a container must listen on its interface; it publishes no host port |
+| `API_PORT` | Bind port | Optional in container | Default 8000; the Compose backend exposes 8000 internally only |
+| `ATTENDANCE_TRUSTED_ORIGINS` | Exact login `Origin` allowlist (comma-separated) | Recommended | Note the `ATTENDANCE_` prefix — a bare `TRUSTED_ORIGINS` is not read. staging/production default to empty, which fails closed |
+| — (no session secret) | The implementation uses opaque session tokens stored in `user_session`; there is no signed-cookie secret | — | Do not invent `SESSION_SECRET`; nothing reads it |
+
+### 7.2 Frontend
+
+| Variable | Purpose | Required at runtime? | Notes |
+|---|---|---|---|
+| `BACKEND_BASE_URL` | Internal URL of the backend service | Yes | Server-side only; no `NEXT_PUBLIC_` variant |
+| `NODE_ENV` | Node environment | Recommended | `production` for the production image |
+
+### 7.3 PostgreSQL (Compose)
+
+| Variable | Purpose | Required? | Notes |
+|---|---|---|---|
+| `POSTGRES_USER` | PostgreSQL superuser name for the official image | Yes (for the image) | This is the image’s bootstrap user, not the application role |
+| `POSTGRES_PASSWORD` | PostgreSQL superuser password for the official image | Yes (for the image) | Placeholder in `.env.example`; operator sets the real value |
+| `POSTGRES_DB` | Database created by the official image | Optional | Helpful for initial bootstrap |
+| Application-role credentials | Used by `ATTENDANCE_DATABASE_URL` | Yes (for the app) | Supplied via environment; not committed |
+
+Important:
+
+- The PostgreSQL superuser used by the official image is an orchestration/bootstrap concern. The application DSN should use a least-privilege role where possible.
+- V002 role/script setup is documented in §9 and is operator-controlled.
+
+## 8. Persistent volume design
+
+The application has several distinct persistent concerns. They are kept separate on purpose.
+
+### 8.1 Attendance journal
+
+- Path in app: `data/attendance/events.jsonl` (and the `data/attendance/` directory).
+- Compose volume: `attendance-data`.
+- Mount: backend container writes here.
+- Properties: append-only journal in normal operation; torn-tail is reported, not rewritten; corruption is fail-closed.
+- Do **not** mount the whole source tree into this location. Mount only the data volume.
+
+### 8.2 Audit journal and archive
+
+- Active journal: `data/audit/audit.jsonl`.
+- Manifest, archive, rotation state: under `data/audit/` as implemented by the audit subsystem.
+- Compose volume: `audit-data`.
+- Properties: append-only active journal, with operator-controlled rotation/archives. The container must not truncate or delete audit records; it only writes what the application writes.
+- Backup: volume-level or file-level copies of the audit tree; see §10.
+
+### 8.3 Face embeddings
+
+- Path in app: `data/embeddings/`.
+- Compose volume: `embedding-data`.
+- Properties: per-employee `.npz` + JSON sidecar records; validated reads/writes; no silent overwrites.
+- This is biometric data. Treat the volume as sensitive.
+
+### 8.4 Models
+
+- Path in app: `models/`.
+- Compose volume: `models-data`, typically read-only at runtime.
+- The application does not auto-download models. The operator supplies `yunet.onnx` and `sface.onnx` if the live/camera path is used.
+- If not present, the container still starts; the live recognition path is the part that needs them.
+
+### 8.5 Employee data, face samples, exports
+
+- `data/employees/`, `data/face_samples/`, `data/exports/` exist in the app layout.
+- If the deployment uses enrollment/import tooling, those paths must also be mounted.
+- For the API-only production topology, the primary runtime writes are attendance and audit. Employee metadata itself lives in PostgreSQL after import.
+
+### 8.6 Database
+
+- Compose volume: `db-data`.
+- PostgreSQL data directory is persistent.
+- Do not rely on the container’s volume permissions as a substitute for backup strategy.
+
+### 8.7 Permissions and mount discipline
+
+- The backend container writes only to the data volumes it needs.
+- The frontend container is read-only in its application behavior (it serves built assets and proxies).
+- Volumes are not arbitrary host paths in the documented Compose file; they are named volumes for predictability.
+- Do not mount the repository source tree as a production data volume.
+
+## 9. PostgreSQL configuration and migration procedure
+
+### 9.1 No automatic migrations
+
+Containers do **not** run `tools/run_migrations.py apply` on startup.
+
+The backend startup path (`run_server`) already includes the G2/G8 schema gate. If the schema is not compatible, the backend refuses to serve rather than migrating. This behavior is preserved in the container.
+
+### 9.2 Operator-controlled migration procedure
+
+1. Start the `db` service with a fresh or existing PostgreSQL volume.
+2. Obtain the application DSN and test DSN for that database.
+3. Run migrations from outside the serving container, using the existing tooling:
+   - `tools/run_migrations.py status`
+   - `tools/run_migrations.py apply`
+4. Verify the migration ledger matches the shipped `migrations/*.sql` files.
+5. Start the backend container.
+
+This keeps migration and serving concerns separate.
+
+### 9.3 V002 and identity schema
+
+V002 creates:
+
+- `app_user`
+- `user_session`
+- supporting indexes
+
+It does **not** create attendance or embedding tables.
+
+The application uses `app_user` and `user_session` only for identity, sessions, and RBAC.
+
+### 9.4 Dedicated test database protections
+
+The application already requires both:
+
+- `ATTENDANCE_DATABASE_URL`
+- `ATTENDANCE_TEST_DATABASE_URL`
+
+and refuses to start if they are missing, malformed, or resolve to the same database.
+
+The existing Tier-2 test database protections remain in place. The container does not weaken them.
+
+### 9.5 Tier-2 concurrency verification
+
+**BLOCKED.** The Tier-2 PostgreSQL concurrency verification requires owner-side setup and explicit opt-in:
+
+- apply V002 to the dedicated test database,
+- create `attendance_tier2_cleanup` and the required grants,
+- supply `ATTENDANCE_TIER2_CLEANUP_DATABASE_URL`,
+- run with `ATTENDANCE_TIER2_OPT_IN=1`.
+
+This phase does not perform any of those steps and does not claim they have been performed.
+
+## 10. Attendance and audit data backup considerations
+
+### 10.1 Attendance journal
+
+- Back up `data/attendance/` as a unit.
+- Journal integrity: torn tail is reported on load; corruption elsewhere is a typed error.
+- Recommended practice: copy the volume/file before any upgrade or migration that might touch the dataset, and before any operational restore attempt.
+
+### 10.2 Audit journal and archive
+
+- Back up `data/audit/` as a unit, including active journal, manifest, and any archived segments.
+- Audit records are append-only in normal operation. Do not script automatic deletion or rotation as part of container lifecycle.
+- The application does not claim cryptographic immutability or snapshot consistency; backup strategy must account for that.
+
+### 10.3 Embeddings
+
+- Back up `data/embeddings/`.
+- This volume contains biometric-derived records. Restrict access accordingly.
+- Re-enrollment is the documented recovery path for lost biometric records; deletion is irreversible.
+
+### 10.4 Database
+
+- Back up PostgreSQL according to your PostgreSQL backup practice.
+- The application does not provide a database backup tool as part of this phase.
+
+### 10.5 Restore considerations
+
+- Restore attendance/audit/embedding volumes before starting the backend if you are recovering a previous state.
+- Do not restore by overwriting running containers with arbitrary host directories.
+- Restore a database from a known-good backup rather than replaying or editing journal files.
+
+## 11. Health checks and logging
+
+### 11.1 Health endpoint
+
+- Backend: `GET /api/v1/health` returns `{ "status": "ok" }`.
+- This endpoint is a liveness claim about the process, not a database readiness claim.
+- Do not use it as the sole proof that PostgreSQL is available or that the journal is writable.
+- Honest database reachability checks use an actual backend data route, not the health endpoint.
+
+### 11.2 Liveness vs readiness
+
+- Liveness: process is running.
+- Readiness: process can serve requests, including database-dependent ones.
+- The health endpoint covers liveness. Readiness for data paths requires the schema gate and a reachable database.
+
+### 11.3 Logging
+
+- Backend logs go to `data/logs/app.log` (rotating) and stderr.
+- In the container, logs should be captured by the platform or forwarded.
+- Log messages are sanitized by the application; credentials, DSNs, tokens, hashes, and biometric data are not written to logs by design.
+- Do not configure logging in a way that re-introduces secrets into logs.
+
+### 11.4 Shutdown
+
+- The backend startup path is designed to release its guard on orderly shutdown.
+- In a container, send the appropriate stop signal and allow graceful shutdown.
+- The attendance journal uses per-record flush/fsync; the application does not claim full crash-proof journal semantics beyond what the code implements.
+- Audit writer integrity and failure behavior are preserved as implemented.
+
+## 12. Security considerations
+
+### 12.1 Verified / preserved
+
+- Non-root runtime where supported.
+- No `.env`, secrets, or credentials in images.
+- No `NEXT_PUBLIC_` exposure of `BACKEND_BASE_URL`.
+- Same-origin BFF remains the only browser-visible API path.
+- Backend is not published to the host by default in Compose.
+- PostgreSQL is on an internal network by default.
+- No CORS added by the containers; the app already avoids CORS in its design.
+- Startup gates and cookie policy are unchanged.
+
+### 12.2 Not verified by this phase
+
+- TLS termination, reverse proxy hardening, firewall rules, cloud IAM, and production infrastructure security are not implemented or verified by this phase.
+- If TLS is required, terminate it at a reverse proxy or load balancer in front of the frontend, and document the trusted-origin configuration accordingly.
+- Public network exposure must be assessed against the current lack of authentication/audit UI and the documented limitations.
+
+### 12.3 Review findings
+
+- The Compose file should not publish PostgreSQL to the host unless explicitly needed.
+- The backend command should not enable debug mode.
+- The frontend image should not contain development artifacts or local caches.
+- Secrets must be supplied at runtime and never baked into images or `.env.example` as real values.
+- Volume mounts should be limited to the data paths each service needs.
+
+## 13. Local deployment verification
+
+### 13.1 What was run and passed
+
+| Check | Command | Result |
+|---|---|---|
+| Compose static validation | `docker compose -f docker-compose.yml --env-file .env.example config` | exit 0, no warnings; resolves `API_HOST=0.0.0.0`, `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND=1`, `expose: 8000`, only `frontend` publishing 3000, no backend/db host ports, `ATTENDANCE_TRUSTED_ORIGINS` wired |
+| Config/API bind suites | `.venv/Scripts/python.exe -m pytest -q tests/test_config.py tests/test_api.py` | **216 passed**, exit 0 (includes the 32 new B1 opt-in cases) |
+| Python compile | `.venv/Scripts/python.exe -m compileall -q src tools tests` | exit 0 |
+| Frontend production build | `cd frontend && npm run build` | exit 0; routes unchanged (`/`, `/login`, `/overview`, `/employees`, `/attendance`, `/system-status`, `/api/backend/[...path]`, `/api/v1/auth/[action]`) |
+| Frontend runtime-stage simulation | scratch dir (`package.json`, lockfile, `next.config.ts`, built `.next`, `public`) → `npm ci --omit=dev` → `npm run start -- -p 3123` | exit 0; Next.js 16.4.6 ready in 871 ms, `next.config.ts` loaded, `GET /` → 307 redirect. Host Node simulation, **not** a container run |
+| Whitespace | `git diff --check` | exit 0 |
+
+### 13.2 What was not verified
+
+- **Docker image builds and container runtime.** The Docker daemon was not
+  reachable here (`docker version` failed to connect), so
+  `docker build -f backend/Dockerfile .`, `docker build -f frontend/Dockerfile .`
+  and `docker compose up` were **not run**. Only the Compose CLI was available.
+- Live database connectivity, migration execution, role creation or grants.
+- Live browser login/dashboard flow against containers.
+- Camera, attendance and biometric paths.
+- Any public deployment.
+
+## 14. Known limitations
+
+### B1 — resolved by explicit opt-in, pending review
+
+The loopback-only rule is unchanged by default. Containerized deployment uses
+`ATTENDANCE_ALLOW_NON_LOOPBACK_BIND=1`, set explicitly in the Compose `backend`
+service together with `API_HOST=0.0.0.0`.
+
+Security implications, stated plainly:
+
+- With the opt-in enabled, `API_HOST=0.0.0.0` binds every interface inside the
+  container's network namespace. If a deployment also published port 8000 to the
+  host, the API would become reachable from the host network. The Compose file
+  does not publish it; keep it that way.
+- The opt-in authorizes a bind address, **not** public exposure. It adds no TLS,
+  authentication, CORS or reverse proxy and changes no existing security control.
+- Enabling it for a bare-metal run binds the API to a real interface. Do that only
+  behind a reverse proxy with TLS and deliberate review; the standalone default
+  stays loopback-only.
+- To disable it: unset the variable (or set `0`/`false`/`no`/`off`) **and** return
+  `API_HOST` to a loopback value; otherwise the backend refuses to start. That
+  fail-closed behaviour is intentional.
+
+Residual risk: no Docker build or container start has been executed here, so the
+container path is reviewed but unrun (§13.2). B1 therefore awaits owner review and
+a live verification run.
+
+### Other limitations
+
+- Real-PostgreSQL Tier-2 concurrency verification remains **BLOCKED**, unchanged
+  by this phase.
+- No user-management UI and no audit dashboard; the proxy allowlist stays frozen.
+- Docker image builds and container runtime were not available: only the Compose
+  CLI was present, so `docker compose config` ran (exit 0) while `docker build`,
+  `docker compose up` and the image health checks did not.
+- No live database connectivity, migration execution, camera, biometric, browser
+  or public deployment verification was performed.
+- The Windows single-process guard is platform-specific; the Linux container
+  relies on the rest of the startup gate plus deployment discipline.
+- Audit immutability is filesystem/permission-based, not cryptographic.
+- Backup and restore procedures are described, not exercised.
+- TLS and reverse-proxy hardening remain prerequisites, not deliverables here.
+
+## 15. Production deployment prerequisites
+
+Before exposing this application publicly:
+
+1. Terminate TLS at a reverse proxy or load balancer in front of the frontend.
+2. Configure `ATTENDANCE_TRUSTED_ORIGINS` to the exact production dashboard origin(s).
+3. Set `APP_ENV` appropriately and ensure `SESSION_COOKIE` secure behavior matches the environment.
+4. Use a least-privilege PostgreSQL role for the application DSN.
+5. Supply database credentials only through the deployment secret mechanism, never in source control or images.
+6. Mount only the necessary persistent volumes.
+7. Plan backup/restore for attendance, audit, embeddings, and database.
+8. Decide on the public entry point: frontend only in this topology; backend stays internal.
+9. Complete the Tier-2 verification setup if the team wants database concurrency evidence, with explicit owner authorization.
+
+## 16. Rollback and recovery considerations
+
+- Roll back the frontend or backend by redeploying the previous image and the previous Compose configuration.
+- For data, restore from backup rather than editing volumes in place.
+- Keep audit data under backup/retention discipline; do not rely on container recreation as a backup strategy.
+- If a deployment starts serving with the wrong schema or dataset, stop it and restore the known-good volume/database state before restarting.
+- Journal compatibility warnings from earlier phases still apply: an older release may not read a newer journal format.
+
+## 17. Phase 6 acceptance status
+
+Phase 6 is implemented and **not accepted**; owner acceptance is a separate
+decision. Status: blocker **B1 is resolved in source** (explicit default-off bind
+opt-in) and awaits owner review. The Compose topology now requests the bind the
+backend actually accepts, with the backend still unpublished. Docker image builds
+and container startup remain **unverified** — no Docker daemon was available — so
+B1 must be re-verified with a live build before Phase 6 can be reviewed as
+deployable.
+
+Acceptance decisions are recorded in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`.
+Phase 6 stays implemented-but-not-accepted, and Phase 7 does not start, until the
+owner records that acceptance there. This section records status only; the
+evidence in §13 and in `docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md` is not
+acceptance.
+
+---
+
+**Implementation files created in this phase:**
+
+- `backend/Dockerfile`
+- `backend/docker-entrypoint.sh`
+- `frontend/Dockerfile`
+- `docker-compose.yml`
+- `.dockerignore`
+- `.env.example` (placeholder-only refresh)
+- `docs/PHASE6_DOCKER_DEPLOYMENT.md`
+- `docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md`
+- `docs/PHASE5_IMPLEMENTATION_PLAN.md` (Phase 6 status line added)
+
+**Do not treat any of the above as owner acceptance.** Phase 6 is complete for offline review only.

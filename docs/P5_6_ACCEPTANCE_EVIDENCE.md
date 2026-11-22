@@ -14,8 +14,7 @@ passed), because the dedicated test database still has no V002 schema and no
 `attendance_tier2_cleanup` role, and this task carried no authorization to create
 roles, issue `GRANT`/`REVOKE`, or execute the owner script.
 
-This document records evidence. It does **not** accept P5.6 on the owner's
-behalf, and P5.7 has not been started.
+This document records evidence. It did **not** accept P5.6 on the owner’s behalf; that acceptance was recorded by the owner in the repository acceptance ledger (`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`) on 2026-11-20, with the real-PostgreSQL concurrency verification recorded as BLOCKED and not passed.
 
 ## 1. What the milestone implements
 

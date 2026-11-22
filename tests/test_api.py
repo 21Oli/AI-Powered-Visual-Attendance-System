@@ -448,11 +448,16 @@ _RUNNER_PATH = PROJECT_ROOT / "tools" / "run_api.py"
 
 def _run_cli(extra_env: dict[str, str] | None = None, *args: str):
     """Run the runner CLI in a fresh interpreter (inherits the parent
-    environment, plus explicit overrides)."""
+    environment, plus explicit overrides).
+
+    The Phase 6 bind opt-in is forced off so a developer shell cannot change
+    the outcome; tests that need it on pass it in ``extra_env``.
+    """
     import os
 
-    env = dict(os.environ) if extra_env else None
-    if env is not None:
+    env = dict(os.environ)
+    env["ATTENDANCE_ALLOW_NON_LOOPBACK_BIND"] = "0"
+    if extra_env:
         env.update(extra_env)
     return subprocess.run(
         [sys.executable, str(_RUNNER_PATH), *args],
@@ -475,6 +480,16 @@ def test_runner_print_bind_uses_defaults_when_unset() -> None:
     proc = _run_cli(None, "--print-bind")
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "bind: 127.0.0.1:8000"
+
+
+def test_runner_print_bind_honours_the_explicit_non_loopback_opt_in() -> None:
+    """B1: the real CLI path accepts a non-loopback bind only with the opt-in."""
+    proc = _run_cli(
+        {"API_HOST": "0.0.0.0", "ATTENDANCE_ALLOW_NON_LOOPBACK_BIND": "1"},
+        "--print-bind",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "bind: 0.0.0.0:8000"
 
 
 def test_runner_refuses_non_loopback_bind_without_serving() -> None:

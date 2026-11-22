@@ -534,6 +534,24 @@ executed by the project):
    reviewed migration/recovery procedure; the repository does not ship
    a conversion or downgrade tool.
 
+## Container deployment (Phase 6)
+
+Production-oriented container definitions live in `backend/Dockerfile`,
+`frontend/Dockerfile` and `docker-compose.yml`;
+`docs/PHASE6_DOCKER_DEPLOYMENT.md` documents the topology, persistent volumes,
+environment variables, migration procedure and backup/rollback practice.
+
+`docker compose config` validates: the Compose backend binds `0.0.0.0` under the
+explicit, default-off `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND` opt-in and publishes no
+host port, so the frontend container can reach it over the private network.
+Outside Compose the API stays loopback-only. No Docker build was executed in this
+environment, so the container path is reviewed but unrun;
+`docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md` records the exact checks and the B1
+resolution. Phase 6 is implemented but **not accepted**, and Phase 7 has not
+started.
+
+Copy `.env.example` to `.env` and replace every `CHANGE_ME`; never commit `.env`.
+
 ## Environment variables
 
 Copy `.env.example` to `.env` and adjust as needed. `.env` is git-ignored;

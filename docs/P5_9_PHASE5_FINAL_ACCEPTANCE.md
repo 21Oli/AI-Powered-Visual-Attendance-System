@@ -1,7 +1,8 @@
 # P5.9 — Phase 5 final security review and acceptance readiness
 
-**Status:** review complete, **one source defect found and fixed**; **not accepted**.
-Phase 5 acceptance is the owner's decision and is deliberately withheld here.
+**Status:** review complete, **one source defect found and fixed**; then **accepted by the owner** with disclosed limitations.
+
+**Owner acceptance:** accepted as a whole by the owner, with the real-PostgreSQL concurrency verification recorded as BLOCKED and not passed, and the disclosed product limitations accepted as out of Phase 5 scope. Acceptance recorded in the repository acceptance ledger (`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`) on **2026-11-20**. This document reports what was reviewed and recommended; it did not itself accept Phase 5.
 
 **Review date:** 2026-11-20.
 **Branch / HEAD at review:** `main`, `490ca2a8f92ef29d26a78aa5f81da5f2a72703f1`.
@@ -19,9 +20,7 @@ matrix. Real-PostgreSQL concurrency verification remains **BLOCKED** on owner-si
 database setup, and no owner-acceptance record exists in the repository for
 P5.6/P5.7/P5.8/P5.5.8. Phase 5 is **not** accepted by this document.
 
-**Recommendation:** **READY FOR OWNER ACCEPTANCE — WITH DISCLOSED LIMITATIONS**, conditional
-on the owner accepting the two remaining product limitations (no user-management UI, no
-audit dashboard) and the still-**BLOCKED** real-PostgreSQL concurrency verification.
+**Recommendation (historical, superseded):** READY FOR OWNER ACCEPTANCE — WITH DISCLOSED LIMITATIONS, conditional on the owner accepting the two remaining product limitations (no user-management UI, no audit dashboard) and the still-BLOCKED real-PostgreSQL concurrency verification. That recommendation was accepted by the owner on 2026-11-20; the acceptance record is in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`.
 
 ---
 
@@ -484,8 +483,11 @@ traceability defect (F1) was found and fixed with regression coverage; two low-s
 limitations (F2, F3) are disclosed. No failing test is unreported. No document claims a
 database or live verification that did not happen.
 
-**Recommendation: READY FOR OWNER ACCEPTANCE**, with **B1 (PostgreSQL concurrency)** and
-**B2–B3 (acceptance records)** explicitly open. This document does **not** accept Phase 5.
+**Recommendation (historical — the review's output at the time): READY FOR OWNER
+ACCEPTANCE**, with **B1 (PostgreSQL concurrency)** and **B2–B3 (acceptance records)**
+open. The owner accepted Phase 5 on 2026-11-20 with B1 still BLOCKED and the
+disclosed limitations (`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`). This document did
+**not** itself accept Phase 5.
 
 ---
 

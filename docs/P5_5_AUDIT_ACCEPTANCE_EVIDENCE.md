@@ -106,7 +106,7 @@ is self-consistent as packaged for review.
 | P5.5.8.3 | Failure and recovery regression — implemented, awaiting review | tests/test_audit_failure_regression.py | 18 |
 | P5.5.8.4 | Bounded concurrency and rotation soak — implemented, awaiting review | tests/test_audit_concurrency_soak.py | 5 |
 | P5.5.8.5 | Documentation reconciliation — implemented, awaiting review | Non-code: docs/AUDIT_JOURNAL_DESIGN.md §9.11/§12/§13, PHASE5_IMPLEMENTATION_PLAN.md §9.2/§9.7, ARCHITECTURE.md, DEVELOPMENT_STATUS.md, CHANGELOG.md | n/a |
-| P5.5.8.6 | Acceptance evidence pack — prepared, awaiting independent review and owner acceptance | docs/P5_5_AUDIT_ACCEPTANCE_EVIDENCE.md (this file) | n/a |
+| P5.5.8.6 | Acceptance evidence pack — prepared, then accepted by the owner as part of Phase 5 (accepted 2026-11-20, recorded in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`) | docs/P5_5_AUDIT_ACCEPTANCE_EVIDENCE.md (this file) | accepted with Phase 5 |
 
 ### D.0 — P5.9 reconciliation note (2026-11-20, appended; table above unchanged)
 
@@ -267,5 +267,5 @@ unless marked PASS or NOT TESTED.
 
 Pack assembled: 2026-11-18. Status of the items in this pack remains as recorded in
 `DEVELOPMENT_STATUS.md` (P5.5.8.4 / P5.5.8.5 **implemented, awaiting independent review**;
-P5.5.8.6 **evidence prepared, awaiting independent review and owner acceptance**); nothing
+P5.5.8.6 **evidence prepared, then accepted by the owner** as part of the Phase 5 acceptance recorded on 2026-11-20); nothing
 here is marked accepted.

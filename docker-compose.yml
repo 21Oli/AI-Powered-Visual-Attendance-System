@@ -1,0 +1,129 @@
+# Visual Attendance System — Docker Compose topology (Phase 6).
+#
+# Intended topology:
+#   Internet / LAN -> reverse proxy / TLS terminator -> frontend:3000
+#   frontend -> backend (internal network, via BACKEND_BASE_URL=http://backend:8000)
+#   backend -> db (internal network, ATTENDANCE_DATABASE_URL to db:5432)
+#
+# Public exposure:
+#   - Only the frontend is published to the host by default.
+#   - The backend is internal only.
+#   - PostgreSQL is internal only unless the operator explicitly publishes it.
+#
+# Persistent data is kept separate so container recreation does not erase it:
+#   - attendance-data   -> backend data/attendance/
+#   - audit-data        -> backend data/audit/
+#   - embedding-data    -> backend data/embeddings/
+#   - models-data       -> backend models/ (operator-supplied, usually read-only)
+#   - db-data           -> PostgreSQL data directory
+#
+# Secrets / credentials:
+#   - Do not commit .env. Copy .env.example to .env and fill real values.
+#   - The PostgreSQL superuser credential here is for the official image
+#     bootstrap only. The application DSN should use a least-privilege role.
+#
+# Migrations:
+#   - The backend does not apply migrations on startup. Run the migration
+#     tooling separately if needed (tools/run_migrations.py), or let the
+#     backend refuse to serve until the schema gate passes.
+#
+# Verification:
+#   - docker compose config  (static validation)
+#   - docker compose up --build (local startup only; not a public deployment)
+
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: attendance-frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    environment:
+      BACKEND_BASE_URL: "http://${BACKEND_HOST:-backend}:${BACKEND_PORT:-8000}"
+      NODE_ENV: production
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - internal
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: attendance-backend
+    # Internal-only: no host port is published. Add an override file with a
+    # mapping for 8000 only for temporary local debugging.
+    expose:
+      - "8000"
+    environment:
+      APP_ENV: "${APP_ENV:-production}"
+      DEBUG: "${DEBUG:-false}"
+      DATA_DIR: /app/data
+      LOG_DIR: /app/data/logs
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+      # B1: the backend must listen on its container interface for the
+      # frontend container to reach it, and src/config.py only allows that
+      # with an explicit, default-off opt-in. Both values are set here for the
+      # container deployment only -- the standalone application keeps its
+      # loopback default. The backend publishes no host port, so 0.0.0.0 means
+      # "all interfaces inside the private Docker network", never public
+      # exposure. See docs/PHASE6_DOCKER_DEPLOYMENT.md sections 2.1 and 14.
+      API_HOST: "0.0.0.0"
+      ATTENDANCE_ALLOW_NON_LOOPBACK_BIND: "1"
+      API_PORT: "${API_PORT:-8000}"
+      ATTENDANCE_DATABASE_URL: "${ATTENDANCE_DATABASE_URL}"
+      ATTENDANCE_TEST_DATABASE_URL: "${ATTENDANCE_TEST_DATABASE_URL}"
+      # src/config.py reads ATTENDANCE_TRUSTED_ORIGINS (comma-separated exact
+      # origins); production/staging default to empty, which fails closed.
+      ATTENDANCE_TRUSTED_ORIGINS: "${ATTENDANCE_TRUSTED_ORIGINS:-}"
+    volumes:
+      - attendance-data:/app/data/attendance
+      - audit-data:/app/data/audit
+      - embedding-data:/app/data/embeddings
+      - models-data:/app/models:ro
+      # If you run enrollment/import tooling against this container, also mount:
+      # - ./data/employees:/app/data/employees
+      # - ./data/face_samples:/app/data/face_samples
+      # - ./data/exports:/app/data/exports
+    depends_on:
+      db:
+        # TCP readiness only. This is not schema readiness: the backend's own
+        # G2/G8 startup gate stays authoritative and still refuses to serve a
+        # database whose migration ledger does not match the shipped files.
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - internal
+
+  db:
+    image: postgres:16-bookworm
+    container_name: attendance-db
+    # PostgreSQL is internal-only: no port is published to the host. Publish
+    # one only through an override file for temporary local debugging.
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-attendance_admin}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+      POSTGRES_DB: "${POSTGRES_DB:-attendance}"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - internal
+
+volumes:
+  attendance-data:
+  audit-data:
+  embedding-data:
+  models-data:
+  db-data:
+
+networks:
+  internal:
+    driver: bridge

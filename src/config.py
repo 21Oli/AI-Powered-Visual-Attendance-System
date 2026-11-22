@@ -889,6 +889,17 @@ def _resolve_env_api_host() -> str:
     return os.getenv("API_HOST", "127.0.0.1").strip()
 
 
+def _resolve_env_allow_non_loopback_bind() -> bool:
+    """Resolve ``ATTENDANCE_ALLOW_NON_LOOPBACK_BIND`` (strict opt-in, off by default).
+
+    Unset means off, so the loopback-only rule is preserved. Only the project's
+    strict boolean vocabulary opts in (``1``/``true``/``yes``/``on``);
+    ``0``/``false``/``no``/``off`` keep loopback-only. Any other value raises
+    :class:`ConfigError` instead of guessing — the opt-in is never inferred.
+    """
+    return _strict_bool(os.getenv("ATTENDANCE_ALLOW_NON_LOOPBACK_BIND", "false"))
+
+
 def _resolve_env_api_port() -> int:
     """Resolve ``API_PORT`` as a strict ASCII integer in ``[1, 65535]``.
 
@@ -915,12 +926,19 @@ def _validate_api_port_value(port: int) -> int:
     return port
 
 
-def _validate_api_host_value(host: str) -> str:
-    """Validate a concrete host value (loopback-only); shared by both paths.
+def _validate_api_host_value(host: str, *, allow_non_loopback: bool = False) -> str:
+    """Validate a concrete host value (loopback-only unless explicitly opted in).
 
-    Accepts ``localhost``, any ``127.0.0.0/8`` address, and ``::1``.
-    Bare hostnames and non-loopback addresses are rejected: Phase 3's API
-    is loopback-only and must never accidentally bind outward.
+    Accepts ``localhost``, any ``127.0.0.0/8`` address, and ``::1``. Bare
+    hostnames are always rejected: the API binds to an address, never a name.
+
+    A non-loopback IP address is rejected unless ``allow_non_loopback`` is true,
+    which only the explicit ``ATTENDANCE_ALLOW_NON_LOOPBACK_BIND`` opt-in can
+    set (see :func:`_resolve_env_allow_non_loopback_bind`). The default remains
+    the Phase 3 rule: the standalone API is loopback-only and must never
+    accidentally bind outward. The opt-in exists for controlled container
+    networking, where the process must listen on the container interface and is
+    not published to the host.
     """
     if not isinstance(host, str) or not host.strip():
         raise ConfigError("api_host must be a non-empty hostname or IP address")
@@ -934,10 +952,14 @@ def _validate_api_host_value(host: str) -> str:
             "(use localhost, a 127.0.0.0/8 address, or ::1)"
         ) from None
     if not address.is_loopback:
-        raise ConfigError(
-            f"Invalid API_HOST {host!r}: non-loopback binding is forbidden "
-            "in Phase 3 (use 127.0.0.0/8, ::1, or localhost)"
-        )
+        if not allow_non_loopback:
+            raise ConfigError(
+                f"Invalid API_HOST {host!r}: non-loopback binding is forbidden "
+                "in Phase 3 (use 127.0.0.0/8, ::1, or localhost)"
+            )
+        # Explicitly opted in: the address is still a real IP address, and every
+        # other validation rule is untouched. Public exposure is not authorized
+        # by this flag — see docs/PHASE6_DOCKER_DEPLOYMENT.md.
     return host
 
 
@@ -1263,6 +1285,12 @@ class AppSettings:
     api_host: str = "127.0.0.1"
     #: Development API bind port. Validated to a strict ``[1, 65535]`` range.
     api_port: int = 8000
+    #: Explicit opt-in permitting a non-loopback ``api_host``. Off by default:
+    #: the standalone application stays loopback-only unless an operator sets
+    #: ``ATTENDANCE_ALLOW_NON_LOOPBACK_BIND`` to a true value. Intended for
+    #: controlled container networking only (the container's interface, with no
+    #: published host port) — never as a way to expose the API publicly.
+    allow_non_loopback_bind: bool = False
     #: Exact login ``Origin`` allowlist for this instance. ``None`` selects the
     #: per-environment default (:data:`TRUSTED_ORIGINS`): development names
     #: ``http://localhost:3000``, and testing/staging/production default to an
@@ -1280,7 +1308,14 @@ class AppSettings:
         # read later. The loopback constraint is this dataclass's own
         # constant-level rule (like CameraConfig index/frame bounds).
         _validate_api_port_value(self.api_port)
-        _validate_api_host_value(self.api_host)
+        if not isinstance(self.allow_non_loopback_bind, bool):
+            raise ConfigError(
+                "allow_non_loopback_bind must be a bool, got "
+                f"{type(self.allow_non_loopback_bind).__name__}"
+            )
+        _validate_api_host_value(
+            self.api_host, allow_non_loopback=self.allow_non_loopback_bind
+        )
         if self.app_env not in _VALID_ENVS:
             raise ConfigError(
                 f"Unknown application environment {self.app_env!r}: expected "
@@ -1363,6 +1398,7 @@ def load_settings() -> AppSettings:
         ),
         api_host=_resolve_env_api_host(),
         api_port=_resolve_env_api_port(),
+        allow_non_loopback_bind=_resolve_env_allow_non_loopback_bind(),
         login_trusted_origins=_resolve_env_trusted_origins(),
     )
 
