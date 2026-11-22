@@ -2,13 +2,21 @@
 #
 # Intended topology:
 #   Internet / LAN -> reverse proxy / TLS terminator -> frontend:3000
-#   frontend -> backend (internal network, via BACKEND_BASE_URL=http://backend:8000)
-#   backend -> db (internal network, ATTENDANCE_DATABASE_URL to db:5432)
+#   frontend -> backend   over frontend-net   (BACKEND_BASE_URL=http://backend:8000)
+#   backend  -> db        over database-net   (ATTENDANCE_DATABASE_URL to db:5432)
+#
+# Network isolation (least privilege):
+#   - frontend-net  (bridge):  frontend + backend. No database attached.
+#   - database-net  (bridge, internal: true): backend + db. No frontend attached,
+#     and the network has no route off the host.
+#   - The backend is the only container on both networks, so it is the only path
+#     between the dashboard and PostgreSQL. This reduces connectivity; it does
+#     not replace application security, host security or firewall rules.
 #
 # Public exposure:
 #   - Only the frontend is published to the host by default.
-#   - The backend is internal only.
-#   - PostgreSQL is internal only unless the operator explicitly publishes it.
+#   - The backend publishes no host port (expose only).
+#   - PostgreSQL publishes no host port.
 #
 # Persistent data is kept separate so container recreation does not erase it:
 #   - attendance-data   -> backend data/attendance/
@@ -45,8 +53,10 @@ services:
     depends_on:
       - backend
     restart: unless-stopped
+    # Frontend is attached to the dashboard/API network only. It must never be
+    # placed on database-net.
     networks:
-      - internal
+      - frontend-net
 
   backend:
     build:
@@ -94,8 +104,11 @@ services:
         # database whose migration ledger does not match the shipped files.
         condition: service_healthy
     restart: unless-stopped
+    # The backend is the only container on both networks: it serves the frontend
+    # on frontend-net and reaches PostgreSQL on database-net.
     networks:
-      - internal
+      - frontend-net
+      - database-net
 
   db:
     image: postgres:16-bookworm
@@ -114,8 +127,10 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    # PostgreSQL is attached to database-net only: it has no interface the
+    # frontend can reach.
     networks:
-      - internal
+      - database-net
 
 volumes:
   attendance-data:
@@ -125,5 +140,12 @@ volumes:
   db-data:
 
 networks:
-  internal:
+  # Dashboard <-> API. PostgreSQL is deliberately absent from this network.
+  frontend-net:
     driver: bridge
+  # API <-> PostgreSQL. `internal: true` removes any route off the host, so
+  # database traffic cannot leave this network. The backend keeps external
+  # egress through frontend-net.
+  database-net:
+    driver: bridge
+    internal: true

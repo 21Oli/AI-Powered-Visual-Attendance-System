@@ -44,14 +44,14 @@ frontend container        (Next.js production server, port 3000 internal)
   │  same-origin BFF at /api/backend/* and /api/v1/auth/*
   │  server-only BACKEND_BASE_URL → backend container
   │
-  ▼  (internal Docker network only)
+  ▼  (frontend-net only)
 backend container         (FastAPI / Uvicorn, port 8000 internal)
   │  /api/v1/health, /auth/login, /auth/logout, /auth/me,
   │  /employees/*, /attendance/*, /users/*
   │  lazy psycopg to PostgreSQL (ATTENDANCE_DATABASE_URL)
   │  writes JSONL attendance journal, audit journal, logs
   │
-  ▼  (internal Docker network only)
+  ▼  (database-net only — `internal: true`, no route off the host)
 postgres container        (PostgreSQL, port 5432 internal)
   │  app_user / user_session (V002), employee metadata
   │  NOT exposed to host unless operator explicitly publishes it
@@ -59,7 +59,8 @@ postgres container        (PostgreSQL, port 5432 internal)
 
 Key points from the existing implementation:
 
-- The frontend is the only public entry point **in this topology**. The backend listens only on the internal network and is not published to the host.
+- Network isolation: `frontend-net` (frontend + backend) and `database-net` (backend + db, `internal: true`). PostgreSQL has no interface on `frontend-net`; the frontend has none on `database-net`; the backend is the only container on both.
+- The frontend is the only public entry point **in this topology**. The backend listens only on the private networks and publishes no host port.
 - Backend-to-frontend communication is same-origin from the browser’s view; the frontend proxy is the only browser-visible API surface.
 - Backend-to-database communication uses `psycopg` over `ATTENDANCE_DATABASE_URL`; the test DSN is never used for application connections.
 - Startup for the backend is `tools/run_api.py`, which runs the Windows single-process startup guard and G2/G8 schema gate before importing Uvicorn. In a container, the platform-related guard is bypassed (documented, not removed), but the G2/G8 gate stays.
@@ -168,15 +169,26 @@ Services:
 - `backend`
 - `db`
 
-Networking:
+Networking (two networks, least privilege):
 
-- One internal network for backend↔db and frontend↔backend.
-- Only `frontend` is published to the host, and only the frontend port.
-- The `backend` and `db` services use `expose` only: neither is published to the
-  host. Direct host access requires an explicit override file.
-- `db` has a `pg_isready` healthcheck; `backend` waits for `condition:
+- `frontend-net` (`driver: bridge`): `frontend` and `backend`. PostgreSQL is
+  **not** attached. This carries the frontend's server-side BFF calls to
+  `http://backend:8000`.
+- `database-net` (`driver: bridge`, `internal: true`): `backend` and `db`. The
+  frontend is **not** attached. `internal: true` removes any route off the host,
+  so database traffic cannot leave this network. The backend keeps external
+  egress through `frontend-net`.
+- `backend` is the only container on both networks, so it is the only path between
+  the dashboard and PostgreSQL.
+- Only `frontend` is published to the host, and only its port 3000.
+- `backend` (`expose: 8000`) and `db` publish no host port. Direct host access
+  requires an explicit override file.
+- `db` has a `pg_isready` healthcheck; `backend` waits on `condition:
   service_healthy`. That is TCP readiness only — the backend's G2/G8 gate is
   still the authoritative schema check.
+- Limits: network separation reduces connectivity, but it is not a security
+  boundary against a compromised container, and it does not replace application
+  security, host hardening or firewall rules.
 
 Volumes:
 
@@ -523,8 +535,12 @@ This phase does not perform any of those steps and does not claim they have been
 - No `.env`, secrets, or credentials in images.
 - No `NEXT_PUBLIC_` exposure of `BACKEND_BASE_URL`.
 - Same-origin BFF remains the only browser-visible API path.
-- Backend is not published to the host by default in Compose.
-- PostgreSQL is on an internal network by default.
+- Backend is not published to the host in Compose (`expose` only).
+- PostgreSQL publishes no host port and is attached only to `database-net`
+  (`internal: true`); the frontend container has no interface on that network.
+- The frontend container is attached only to `frontend-net`; the backend is the
+  single container on both networks, and host port publishing is limited to the
+  frontend's 3000.
 - No CORS added by the containers; the app already avoids CORS in its design.
 - Startup gates and cookie policy are unchanged.
 
@@ -549,6 +565,7 @@ This phase does not perform any of those steps and does not claim they have been
 | Check | Command | Result |
 |---|---|---|
 | Compose static validation | `docker compose -f docker-compose.yml --env-file .env.example config` | exit 0, no warnings; resolves `API_HOST=0.0.0.0`, `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND=1`, `expose: 8000`, only `frontend` publishing 3000, no backend/db host ports, `ATTENDANCE_TRUSTED_ORIGINS` wired |
+| Network attachment | `docker compose ... config --format json` | `frontend` → `frontend-net` only; `backend` → `frontend-net` + `database-net`; `db` → `database-net` only; `database-net.internal=true` |
 | Config/API bind suites | `.venv/Scripts/python.exe -m pytest -q tests/test_config.py tests/test_api.py` | **216 passed**, exit 0 (includes the 32 new B1 opt-in cases) |
 | Python compile | `.venv/Scripts/python.exe -m compileall -q src tools tests` | exit 0 |
 | Frontend production build | `cd frontend && npm run build` | exit 0; routes unchanged (`/`, `/login`, `/overview`, `/employees`, `/attendance`, `/system-status`, `/api/backend/[...path]`, `/api/v1/auth/[action]`) |

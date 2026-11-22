@@ -101,6 +101,7 @@ three-container Compose topology could never have carried traffic.
 | 1 | `.venv/Scripts/python.exe -m pytest -q tests/test_config.py tests/test_api.py` | **216 passed**, exit 0 (31.4 s) — 32 new B1 cases, no existing test modified or removed |
 | 2 | `.venv/Scripts/python.exe -m compileall -q src tools tests` | exit 0 |
 | 3 | `docker compose -f docker-compose.yml --env-file .env.example config` | **exit 0, no warnings**; resolves `API_HOST=0.0.0.0`, `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND=1`, `expose: 8000`, only `frontend` publishing 3000, no backend/db host ports |
+| 3b | `docker compose ... config --format json` (network attachment) | `frontend` → `frontend-net` only; `backend` → `frontend-net` + `database-net`; `db` → `database-net` only; `database-net` has `internal: true` |
 | 4 | `cd frontend && npm run build` | exit 0; routes unchanged |
 | 5 | Runtime-stage simulation (scratch: `package.json`, lockfile, `next.config.ts`, built `.next`, `public`; `npm ci --omit=dev`; `npm run start -- -p 3123`) | exit 0; Next.js 16.4.6 ready, `next.config.ts` loaded, `GET /` → 307 |
 | 6 | `git diff --check` | exit 0 |
@@ -135,6 +136,11 @@ container run.
 - Loopback-only remains the standalone default; the opt-in is the only relaxation
   and it is explicit, default-off and strictly parsed.
 - Backend and PostgreSQL publish no host ports; only the frontend publishes 3000.
+- Network separation: `frontend-net` carries dashboard↔API only (no database
+  attached); `database-net` carries API↔PostgreSQL only, is `internal: true` (no
+  route off the host) and has no frontend attachment. The backend is the sole
+  container on both networks. This reduces connectivity; it is not absolute
+  isolation and does not replace application or host security.
 - Backend communication stays on the private Compose network.
 - No CORS, no open proxy, no proxy-allowlist change, no `NEXT_PUBLIC_` backend URL.
 - No authentication, authorization, cookie, session or origin-check change.
