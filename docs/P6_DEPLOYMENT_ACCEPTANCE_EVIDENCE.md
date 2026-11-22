@@ -11,7 +11,13 @@ was available. Nothing in this document claims otherwise.
 
 ## 1. Implementation inventory
 
-### 1.1 New files (Phase 6, still untracked)
+### 1.1 New files (Phase 6, committed)
+
+These files were untracked when this evidence was first written. They are now
+committed as of `cc5efbaa8ef5112bdafddce64a0c7e246a0ec56f` (the Docker artifacts
+and the B1 resolution by its parent `fa4c0b102edae434dc95176f8172f19871242280`,
+the two-network isolation by `cc5efba` itself), with a clean working tree at that
+commit. Being committed is not Docker runtime verification; see §4 and §6.2.
 
 - `backend/Dockerfile`
 - `backend/docker-entrypoint.sh`
@@ -172,12 +178,33 @@ container run.
 
 ## 8. Git state and restrictions compliance
 
+**Checkpoint at the time of the original evidence** (preserved as written):
+
 - Branch `main`, HEAD `32068f3d2868118ce07bd8c4ddc273c023730be1`.
 - No Git write operation: no add, commit, push, pull, branch switch, reset, stash,
   clean, rebase, amend or config change. Nothing staged.
 - No database connection, migration, SQL execution, role creation or grant.
 - No `.env`, credential, DSN value or biometric/attendance record was read.
 - No public deployment, no production access, no Phase 7 work.
+
+**Reconciliation — 2026-11-22, post-commit checkpoint.** The bullets above record
+the original checkpoint and are kept rather than rewritten.
+
+- Current HEAD: `cc5efbaa8ef5112bdafddce64a0c7e246a0ec56f` — "feat(docker): enhance
+  network configuration for frontend and backend isolation", parent
+  `fa4c0b102edae434dc95176f8172f19871242280`.
+- Branch `main`; working tree clean at that checkpoint (0 staged, 0 unstaged,
+  0 untracked). The earlier "nothing staged" statement no longer describes the
+  repository; the work it referred to is committed.
+- `fa4c0b1` committed the Phase 6 Docker artifacts, `.env.example` placeholders
+  and the B1 opt-in; `cc5efba` committed the two-network isolation — 3 files,
+  +65/−20 (`docker-compose.yml`, this document,
+  `docs/PHASE6_DOCKER_DEPLOYMENT.md`).
+- This reconciliation performed no Git write operation (no add, commit, push,
+  pull, fetch, branch switch, reset, restore, stash, clean, rebase or amend), no
+  database connection, migration, SQL, role or grant, no `.env`, credential, DSN
+  value or biometric/attendance record read, no Docker build or container start,
+  no public deployment and no Phase 7 work.
 
 ---
 

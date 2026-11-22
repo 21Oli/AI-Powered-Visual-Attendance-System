@@ -1074,10 +1074,15 @@ owner acceptance is a separate decision and Phase 7 has not been started.
   startup contract and adds no migration step.
 * `frontend/Dockerfile` — multi-stage `node:20.9-bookworm` build, `npm run build`
   then `npm run start`, non-root runtime user, `BACKEND_BASE_URL` server-side only.
-* `docker-compose.yml` — `frontend`, `backend` and `db`; one internal bridge
-  network; separate named volumes for attendance, audit, embeddings, models and
-  database data; backend and PostgreSQL not published to the host by default;
-  restart policy `unless-stopped`.
+* `docker-compose.yml` — `frontend`, `backend` and `db` on two least-privilege
+  bridge networks: `frontend-net` (frontend + backend) and `database-net`
+  (backend + PostgreSQL, `internal: true`, so the network has no route off the
+  host). The backend is the only service attached to both networks, so it is the
+  sole path between the dashboard and PostgreSQL; the frontend has no interface
+  on `database-net` and cannot reach the database through the Compose topology.
+  Separate named volumes for attendance, audit, embeddings, models and database
+  data; backend and PostgreSQL not published to the host by default; restart
+  policy `unless-stopped`.
 * `.dockerignore` — keeps `.env`, virtualenvs, `node_modules`, build output, Git
   metadata, data directories and secrets out of the image context.
 * `.env.example` — placeholders only, no credential values.

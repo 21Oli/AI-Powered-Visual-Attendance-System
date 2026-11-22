@@ -46,6 +46,26 @@ Do not pre-fill acceptance here. “Implemented,” “reviewed,” “evidence 
 - Next: owner review of B1, then a live Docker verification, then record Phase 6
   acceptance here only after the owner explicitly accepts Phase 6.
 
+### Phase 6 — post-commit checkpoint, 2026-11-22; still NOT accepted
+
+- Network isolation committed by the owner in
+  `cc5efbaa8ef5112bdafddce64a0c7e246a0ec56f` ("feat(docker): enhance network
+  configuration for frontend and backend isolation"), parent
+  `fa4c0b102edae434dc95176f8172f19871242280`; branch `main`, working tree clean
+  at the checkpoint (3 files, +65/−20).
+- Compose static validation passed: `docker compose -f docker-compose.yml
+  --env-file .env.example config` exit 0 with no warnings. Topology resolves to
+  `frontend` → `frontend-net` only, `backend` → `frontend-net` + `database-net`,
+  `db` → `database-net` (`internal: true`), with only the frontend publishing a
+  host port.
+- Runtime verification remains outstanding: the Docker daemon was not reachable,
+  so no image was built and no container was started. Network isolation,
+  persistence, restart and shutdown behaviour are statically verified only.
+- Status unchanged: **Phase 6 is NOT ACCEPTED.** This entry records a checkpoint,
+  not an acceptance decision, and nothing here implies owner acceptance.
+- Next: owner review of B1 and of the network isolation, then a live Docker
+  verification, then a separate owner acceptance entry in this ledger.
+
 ## Rules for this ledger
 
 1. New entries are added, never reconciled away. If a later entry supersedes wording,
