@@ -251,10 +251,67 @@ The container entry point invokes the same startup path as `tools/run_api.py`:
 
 1. Load settings from environment.
 2. Acquire the appropriate single-process guard. In a Linux container the Windows `msvcrt` guard is unavailable by design; the documented production command therefore relies on the rest of the startup gate and on the deployment ensuring one backend process per dataset.
-3. Run the G2/G8 startup schema gate. If it fails, the container exits with the same kind of refusal as the local runner (do not start serving).
+3. Run the G2/G8 startup schema gate. A *temporary* database unavailability is retried within a bounded budget (section 4.4). Every other refusal, and an exhausted budget, exits with the same kind of refusal as the local runner (do not start serving).
 4. Start Uvicorn with the validated loopback binding.
 
 This means the container can refuse to start if configuration or schema is wrong; it does not mean it auto-migrates.
+
+### 4.4 Startup retry and backoff (CP6a-H)
+
+CP6a-IR2 observed PostgreSQL crash recovery taking about 440 seconds while the
+backend restarted nine times (Docker's `restart: unless-stopped` bypasses
+Compose's `depends_on: service_healthy` once the container has exited). The
+startup gate is now retried, bounded, for transient database unavailability
+only.
+
+Retryable:
+
+- `DATABASE_UNAVAILABLE` when the driver failure carries no definitely
+  permanent SQLSTATE. This covers PostgreSQL answering `57P03` ("the database
+  system is starting up") during crash recovery, and a socket-level refusal with
+  no SQLSTATE at all.
+
+Final on the first attempt:
+
+- every other refusal code — `DATABASE_CONFIGURATION_INVALID`,
+  `DATABASE_TARGET_INVALID`, `TEST_DATABASE_TARGET_REJECTED`,
+  `MIGRATION_LEDGER_MISSING`, `MIGRATIONS_PENDING`, `MIGRATION_CHECKSUM_MISMATCH`,
+  `UNKNOWN_MIGRATION`, `MIGRATION_HISTORY_INVALID`, `SCHEMA_INCOMPATIBLE`,
+  `SCHEMA_INDETERMINATE`, `SCHEMA_CATALOG_UNREADABLE`,
+  `SCHEMA_VERIFICATION_FAILED`, `MIGRATION_LOCK_UNAVAILABLE`,
+  `MIGRATION_LOCK_RELEASE_FAILED`;
+- `DATABASE_UNAVAILABLE` whose cause carries a permanent SQLSTATE (`28000`,
+  `28P01`, `3D000`, `3F000`, `42501`);
+- any exception that is not a startup-schema refusal (a programming or import
+  error is never retried).
+
+Budget (`src.startup_retry.STARTUP_RETRY_POLICY`):
+
+- 20 attempts or 300 seconds, whichever comes first;
+- exponential backoff of 1 s, 2 s, 4 s, 8 s, then 15 s per attempt;
+- an attempt is never started when its preceding delay would cross the time
+  budget, so the process exits promptly instead of sleeping past it.
+
+Behavior:
+
+- Each attempt is a complete, unmodified G2/G8 verification. The retry decides
+  only *when* to call the gate again; it never bypasses, relaxes or shortens it,
+  and it never applies a migration.
+- Uvicorn is imported and started only after a fully successful verification, so
+  no request is served while the database is still recovering.
+- On exhaustion the original refusal is re-raised unchanged: one sanitized
+  `<CODE>: <fixed message>` line to stderr and exit code `4`.
+- Retry progress is logged as `startup database gate deferred: ... (code=...);
+  attempt n of N, retrying in Xs`. No DSN, host, user, SQL text or driver message
+  is logged.
+- The budget is deliberately shorter than a long recovery. It does not try to
+  outwait an outage forever; it replaces a tight restart loop with a paced one
+  (a restart happens after the budget is spent, not seconds after each failure).
+
+Limitations: the retry cannot help when the failure is a configuration or schema
+problem, and it does not detect a host suspend/resume. It also makes a
+misconfigured credential take up to one budget to surface — the refusal is still
+accurate, only later.
 
 ## 5. Frontend build and run instructions
 
@@ -519,6 +576,27 @@ This phase does not perform any of those steps and does not claim they have been
 - In the container, logs should be captured by the platform or forwarded.
 - Log messages are sanitized by the application; credentials, DSNs, tokens, hashes, and biometric data are not written to logs by design.
 - Do not configure logging in a way that re-introduces secrets into logs.
+- CP6a-H adds two sanitized timing records for the authentication surface:
+  - `auth request completed method=... route=<matched template> status=...
+    outcome=<success|denied|throttled|error> duration_ms=...` — emitted only for
+    `POST /api/v1/auth/login`, `POST /api/v1/auth/logout` and
+    `GET /api/v1/auth/me`. The value is the matched route template, never the raw
+    path, query string or headers.
+  - `login stages outcome=... status=... total_ms=... stages=username_lookup=...
+    password_verify=... [password_rehash=...] session_issue=... audit_append=...`
+    — one line per login attempt, including attempts that fail before a session
+    exists.
+- Neither record contains a username, user ID, role, password, token, cookie,
+  digest, DSN or request body. They exist so a future login test can attribute
+  latency instead of guessing at it.
+- The instrumentation has limitations: it measures backend-process request time
+  only (not browser, proxy or PostgreSQL-internal time), it does not log SQL or
+  SQL parameters, and it does not yet attribute the unexplained ~22 s login stall
+  observed in CP6a-IR2 — that investigation is still open, and a live login test
+  is still pending.
+- Elapsed times use a monotonic clock. The wall-clock prefix on each log line can
+  jump when the host suspends, so compare `duration_ms`/`total_ms` values rather
+  than timestamps when analysing an incident across a suspend.
 
 ### 11.4 Shutdown
 

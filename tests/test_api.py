@@ -137,17 +137,19 @@ def test_documentation_urls_are_disabled() -> None:
     assert "/openapi.json" not in paths
 
 
-def test_only_the_request_id_middleware_is_installed() -> None:
-    """P5.4.3 added server-generated request IDs. That is the *only* middleware:
-    still no CORS, authentication or authorization middleware."""
+def test_only_the_request_id_and_auth_timing_middlewares_are_installed() -> None:
+    """The whole stack is pinned: P5.4.3's server-generated request IDs (still
+    outermost) plus CP6a-H's observational authentication timing. There is still
+    no CORS, authentication or authorization middleware."""
     from starlette.middleware.cors import CORSMiddleware
     from starlette.middleware.gzip import GZipMiddleware
 
     from src.api_request_context import RequestIDMiddleware
+    from src.api_timing import AuthRequestTimingMiddleware
 
     app = create_app()
     installed = [middleware.cls for middleware in app.user_middleware]
-    assert installed == [RequestIDMiddleware]
+    assert installed == [RequestIDMiddleware, AuthRequestTimingMiddleware]
     assert CORSMiddleware not in installed
     assert GZipMiddleware not in installed
 

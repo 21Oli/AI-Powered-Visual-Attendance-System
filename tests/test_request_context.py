@@ -392,10 +392,13 @@ def test_non_http_scopes_are_passed_through_without_an_id() -> None:
     assert "state" not in seen[0]
 
 
-def test_create_app_installs_exactly_one_request_id_middleware() -> None:
+def test_create_app_installs_exactly_the_request_id_and_timing_middleware() -> None:
+    from src.api_timing import AuthRequestTimingMiddleware
+
     app = create_app()
     assert [middleware.cls for middleware in app.user_middleware] == [
-        RequestIDMiddleware
+        RequestIDMiddleware,
+        AuthRequestTimingMiddleware,
     ]
     assert app.exception_handlers[Exception] is handle_unexpected_error
 

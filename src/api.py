@@ -38,9 +38,13 @@ Design rules (unchanged from the foundation step)
   refusal additionally carries a nested ``reason`` code so a client can
   distinguish "inactive" from "no open session" without parsing prose.
 * **No CORS, no authentication on business routes yet.** Exactly one
-  middleware is installed: the P5.4.3 request-ID middleware
+  security-relevant middleware is installed: the P5.4.3 request-ID middleware
   (:mod:`src.api_request_context`), which only assigns a server-generated UUID
-  and echoes it as ``X-Request-ID``. No CORS, authentication or authorization
+  and echoes it as ``X-Request-ID``. CP6a-H adds one further, purely
+  observational middleware
+  (:class:`src.api_timing.AuthRequestTimingMiddleware`) that writes one
+  sanitized log line per authentication request and changes no request or
+  response. No CORS, authentication or authorization
   middleware exists. P5.4.4 added reusable session-cookie utilities
   (:mod:`src.api_cookies`) and a cookie-only authentication dependency
   (:mod:`src.api_auth`); P5.4.5 adds ``POST /api/v1/auth/login``
@@ -67,7 +71,7 @@ Design rules (unchanged from the foundation step)
 from __future__ import annotations
 
 import threading
-from typing import Any, Callable, Literal
+from typing import TYPE_CHECKING, Any, Callable, Literal
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -118,6 +122,7 @@ from src.api_request_context import (
     RequestIDMiddleware,
     request_id_for,
 )
+from src.api_timing import AuthRequestTimingMiddleware
 from src.authz import (
     PERMISSION_DENIED_CODE,
     PERMISSION_DENIED_MESSAGE,
@@ -136,6 +141,9 @@ from src.login_throttle import (
 from src.logging_setup import get_logger
 from src.session_service import SessionService
 from src.user_service import UserService
+
+if TYPE_CHECKING:  # pragma: no cover - typing only, never imported
+    from src.startup_retry import StartupRetryPolicy
 
 __all__ = [
     "API_PREFIX",
@@ -937,8 +945,17 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
-    # Exactly one middleware: server-generated request IDs (P5.4.3). It adds no
-    # CORS, authentication or authorization behaviour — deliberately.
+    # CP6a-H: sanitized authentication request/stage timing. Registered before
+    # the request-ID middleware so the ID middleware stays outermost and every
+    # timing line is already correlated. It observes only the matched route
+    # template, method, status and elapsed time (see src.api_timing).
+    app.add_middleware(
+        AuthRequestTimingMiddleware,
+        route_templates=(LOGIN_PATH, LOGOUT_PATH, ME_PATH),
+    )
+    # Exactly one security-relevant middleware: server-generated request IDs
+    # (P5.4.3). It adds no CORS, authentication or authorization behaviour —
+    # deliberately.
     app.add_middleware(RequestIDMiddleware)
     # The audit subsystem is server-internal state: routes and the centralized
     # denial handler read it from here; it is never exposed on any response.
@@ -1369,6 +1386,7 @@ def run_server(
     settings: AppSettings | None = None,
     *,
     startup_verifier: Callable[[AppSettings], None] | None = None,
+    startup_retry_policy: StartupRetryPolicy | None = None,
 ) -> None:
     """Run the settings-driven server to completion (loopback-only by default).
 
@@ -1389,10 +1407,21 @@ def run_server(
     releases the guard, so a refused start leaves neither a served request nor
     a held process guard behind. Only a fully ``COMPATIBLE`` verification
     reaches Uvicorn.
+
+    CP6a-H: a **temporary** database unavailability (``DATABASE_UNAVAILABLE``
+    without a definitely-permanent SQLSTATE) is retried within the bounded
+    budget of :class:`src.startup_retry.StartupRetryPolicy` before the refusal
+    is allowed to propagate, so PostgreSQL crash recovery no longer produces a
+    rapid container restart loop. The gate is never bypassed: every attempt is a
+    complete G2/G8 verification, and every other refusal — configuration,
+    migration history, physical schema, advisory lock — stays final on the
+    first attempt. ``startup_retry_policy`` is the offline-test seam;
+    production passes none.
     """
     if settings is None:
         settings = load_settings()
     from src.api_guard import acquire_startup_guard  # lazy, side-effect free
+    from src.startup_retry import verify_startup_with_retry  # lazy (CP6a-H)
 
     verify = (
         _default_startup_verifier if startup_verifier is None else startup_verifier
@@ -1403,9 +1432,16 @@ def run_server(
         # never includes paths.
         _logger.info("startup guard acquired (%s)", guard.lock_path.name)
 
-        # G2: refuse before the server runtime is even imported. A refusal
-        # propagates out of the ``with`` block, releasing the guard.
-        verify(settings)
+        # G2+G8: refuse before the server runtime is even imported. Only a
+        # transient availability refusal is retried (bounded, with backoff);
+        # exhaustion re-raises the original refusal, which propagates out of the
+        # ``with`` block and releases the guard. Uvicorn is still reached only
+        # after a fully successful verification.
+        verify_startup_with_retry(
+            lambda: verify(settings),
+            policy=startup_retry_policy,
+            logger=_logger,
+        )
 
         import uvicorn  # lazy: only after guard and schema verification
 

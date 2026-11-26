@@ -46,8 +46,9 @@ value, and the same-origin Next.js proxy forwards it unchanged for this route.
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, Iterator
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -58,6 +59,7 @@ from src.api_audit import AuditSubsystem
 from src.api_auth import AuthenticatedPrincipal, AuthenticationRequired
 from src.api_cookies import set_session_cookie
 from src.api_request_context import request_id_for
+from src.api_timing import StageTimings, log_login_stages
 from src.audit_schema import AuditAction, AuditOutcome, AuditReasonCode
 from src.audit_service import AuditService
 from src.config import PASSWORD_HASHING, AppSettings
@@ -158,6 +160,29 @@ class LoginResult:
     token: str = field(repr=False)
 
 
+#: Fixed stage names recorded by :class:`StageTimings` (CP6a-H). These are
+#: module constants: a stage name never contains a username, identifier or any
+#: other request value.
+STAGE_USERNAME_LOOKUP: str = "username_lookup"
+STAGE_PASSWORD_VERIFY: str = "password_verify"
+STAGE_PASSWORD_REHASH: str = "password_rehash"
+STAGE_SESSION_ISSUE: str = "session_issue"
+STAGE_AUDIT_APPEND: str = "audit_append"
+
+
+@contextmanager
+def _untimed(stage: str) -> Iterator[None]:
+    """No-op stage recorder used when the caller requested no timing."""
+    yield
+
+
+def _stage_recorder(
+    timings: StageTimings | None,
+) -> Callable[[str], AbstractContextManager[None]]:
+    """Return the stage context manager for ``timings`` (or a no-op)."""
+    return _untimed if timings is None else timings.track
+
+
 class LoginService:
     """Authenticate a username/password pair and issue a server-side session.
 
@@ -186,7 +211,13 @@ class LoginService:
         self._sessions = sessions
         self._throttle = LoginThrottle() if throttle is None else throttle
 
-    def authenticate(self, username: str, password: str) -> LoginResult:
+    def authenticate(
+        self,
+        username: str,
+        password: str,
+        *,
+        timings: StageTimings | None = None,
+    ) -> LoginResult:
         """Return the identity and token, or raise the generic refusal.
 
         The failed-attempt limiter is consulted **before** any lookup or
@@ -206,10 +237,15 @@ class LoginService:
            rehash cannot produce a session;
         4. ``issue_session`` — the only place a token exists;
         5. the credential-free principal projection.
+
+        ``timings`` (CP6a-H) is an optional sanitized stopwatch sink. When
+        supplied, the fixed stage names above are recorded into it as durations
+        only — never the username, user ID, digest or token — so a future login
+        test can attribute latency without logging credential material.
         """
         reservation = self._throttle.begin_attempt(username)
         try:
-            result = self._authenticate(username, password)
+            result = self._authenticate(username, password, timings)
         except AuthenticationRequired:
             self._throttle.record_failure(reservation)
             raise
@@ -221,19 +257,28 @@ class LoginService:
         self._throttle.record_success(reservation)
         return result
 
-    def _authenticate(self, username: str, password: str) -> LoginResult:
+    def _authenticate(
+        self,
+        username: str,
+        password: str,
+        timings: StageTimings | None = None,
+    ) -> LoginResult:
         """Verify one credential pair and issue a session (see authenticate)."""
+        stage = _stage_recorder(timings)
         try:
-            user = self._users.find_by_username(username)
+            with stage(STAGE_USERNAME_LOOKUP):
+                user = self._users.find_by_username(username)
         except UserValidationError:
             # A username that cannot even form a lookup key (too short, control
             # characters) is just another failed credential. The dummy
             # verification still runs so the response is indistinguishable from
             # an unknown account.
-            self._passwords.verify_password(password, DUMMY_PASSWORD_HASH)
+            with stage(STAGE_PASSWORD_VERIFY):
+                self._passwords.verify_password(password, DUMMY_PASSWORD_HASH)
             raise AuthenticationRequired() from None
         stored_hash = DUMMY_PASSWORD_HASH if user is None else user.password_hash
-        verified = self._passwords.verify_password(password, stored_hash)
+        with stage(STAGE_PASSWORD_VERIFY):
+            verified = self._passwords.verify_password(password, stored_hash)
 
         if user is None or not verified:
             raise AuthenticationRequired()
@@ -244,10 +289,12 @@ class LoginService:
             raise AuthenticationRequired()
 
         if self._passwords.needs_rehash(user.password_hash):
-            replacement = self._passwords.hash_password(password)
-            self._users.update_password_hash(user.user_id, replacement)
+            with stage(STAGE_PASSWORD_REHASH):
+                replacement = self._passwords.hash_password(password)
+                self._users.update_password_hash(user.user_id, replacement)
 
-        issued = self._sessions.issue_session(user.user_id)
+        with stage(STAGE_SESSION_ISSUE):
+            issued = self._sessions.issue_session(user.user_id)
         principal = AuthenticatedPrincipal.from_session(
             AuthenticatedSession(user=user, session=issued.session)
         )
@@ -346,6 +393,24 @@ def _record_login_best_effort(
     )
 
 
+#: Failure class → the HTTP status the existing sanitized handlers render.
+_LOGIN_FAILURE_STATUS: dict[type[BaseException], int] = {
+    LoginRateLimited: 429,
+    AuthenticationRequired: 401,
+    DatabaseUnavailableError: 503,
+}
+
+_LOGIN_SUCCESS_STATUS: int = 200
+
+
+def _login_failure_status(exc: BaseException) -> int:
+    """The status the existing exception handlers will render for ``exc``."""
+    for failure, status in _LOGIN_FAILURE_STATUS.items():
+        if isinstance(exc, failure):
+            return status
+    return 500
+
+
 def register_login_route(
     app: FastAPI,
     *,
@@ -366,27 +431,36 @@ def register_login_route(
         sanitized 401/503/500 responses. Every outcome is audited best-effort:
         a failed audit write never changes this response.
         """
+        # CP6a-H: one sanitized stage line per attempt (durations only).
+        timings = StageTimings()
         try:
             result = get_login_service().authenticate(
-                payload.username, payload.password
+                payload.username, payload.password, timings=timings
             )
         except Exception as exc:
             outcome, reason_code = _login_failure_event(exc)
-            _record_login_best_effort(
-                audit,
-                request,
-                outcome=outcome,
-                reason_code=reason_code,
+            with timings.track(STAGE_AUDIT_APPEND):
+                _record_login_best_effort(
+                    audit,
+                    request,
+                    outcome=outcome,
+                    reason_code=reason_code,
+                )
+            log_login_stages(
+                timings,
+                status=_login_failure_status(exc),
+                outcome=outcome.value,
             )
             raise
 
-        _record_login_best_effort(
-            audit,
-            request,
-            outcome=AuditOutcome.SUCCESS,
-            reason_code=AuditReasonCode.OK,
-            principal=result.principal,
-        )
+        with timings.track(STAGE_AUDIT_APPEND):
+            _record_login_best_effort(
+                audit,
+                request,
+                outcome=AuditOutcome.SUCCESS,
+                reason_code=AuditReasonCode.OK,
+                principal=result.principal,
+            )
         body = LoginResponse(
             user=LoginUser(
                 user_id=result.principal.user_id,
@@ -397,6 +471,11 @@ def register_login_route(
         ).model_dump(mode="json")
         response = JSONResponse(content=body)
         set_session_cookie(response, token=result.token, settings=settings)
+        log_login_stages(
+            timings,
+            status=_LOGIN_SUCCESS_STATUS,
+            outcome=AuditOutcome.SUCCESS.value,
+        )
         return response
 
 

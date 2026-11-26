@@ -210,7 +210,9 @@ class FakeLogin:
         )
         self.error: BaseException | None = None
 
-    def authenticate(self, username: str, password: str):
+    def authenticate(self, username: str, password: str, *, timings=None):
+        # CP6a-H: the route passes an optional sanitized timing sink; this
+        # double returns a canned result and records nothing.
         if self.error is not None:
             raise self.error
         return self.result
