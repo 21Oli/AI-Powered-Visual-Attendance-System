@@ -54,7 +54,7 @@ describe("employee api client", () => {
     });
 
     expect(created).toEqual(employee);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/backend/api/v1/employees");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/backend/api/v1/employees");
     expect(firstInit()?.method).toBe("POST");
     expect(firstBody()).toEqual({
       employee_id: "EMP-1",
@@ -84,7 +84,7 @@ describe("employee api client", () => {
 
     expect(found).toEqual(employee);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "/api/backend/api/v1/employees/EMP%201",
+      "/api/v1/backend/api/v1/employees/EMP%201",
     );
     expect(firstInit()?.method).toBe("GET");
     expect(firstInit()?.body).toBeUndefined();
@@ -97,7 +97,7 @@ describe("employee api client", () => {
 
     expect(updated.full_name).toBe("Ada Lovelace");
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "/api/backend/api/v1/employees/EMP-1",
+      "/api/v1/backend/api/v1/employees/EMP-1",
     );
     expect(firstInit()?.method).toBe("PATCH");
     expect(firstBody()).toEqual({ full_name: "Ada Lovelace" });
@@ -110,7 +110,7 @@ describe("employee api client", () => {
 
     expect(updated.is_active).toBe(false);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "/api/backend/api/v1/employees/EMP-1/deactivate",
+      "/api/v1/backend/api/v1/employees/EMP-1/deactivate",
     );
     expect(firstInit()?.method).toBe("POST");
     expect(firstInit()?.body).toBeUndefined();

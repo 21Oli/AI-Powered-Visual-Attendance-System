@@ -41,7 +41,7 @@ Internet / LAN
   ▼
 frontend container        (Next.js production server, port 3000 internal)
   │  serves / , /login, /overview, /employees, /attendance, /system-status
-  │  same-origin BFF at /api/backend/* and /api/v1/auth/*
+  │  same-origin BFF at /api/v1/backend/* and /api/v1/auth/*
   │  server-only BACKEND_BASE_URL → backend container
   │
   ▼  (frontend-net only)
@@ -393,7 +393,7 @@ docker compose down -v
 | `API_HOST` | Bind address | Optional | Loopback (`localhost`, `127.0.0.0/8`, `::1`) unless the opt-in below is enabled; a non-loopback address otherwise fails startup (see §2.1) |
 | `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND` | Explicit opt-in permitting a non-loopback `API_HOST` | No | Off when unset. Strict boolean: `1`/`true`/`yes`/`on` enable it, `0`/`false`/`no`/`off` keep loopback-only, anything else is a `ConfigError`. The Compose backend sets `1` because a container must listen on its interface; it publishes no host port |
 | `API_PORT` | Bind port | Optional in container | Default 8000; the Compose backend exposes 8000 internally only |
-| `ATTENDANCE_TRUSTED_ORIGINS` | Exact login `Origin` allowlist (comma-separated) | Recommended | Note the `ATTENDANCE_` prefix — a bare `TRUSTED_ORIGINS` is not read. staging/production default to empty, which fails closed |
+| `ATTENDANCE_TRUSTED_ORIGINS` | Exact `Origin` allowlist (comma-separated) for login/logout **and** the cookie-authenticated business mutations (CP6b-R2) | Recommended | Note the `ATTENDANCE_` prefix — a bare `TRUSTED_ORIGINS` is not read. staging/production default to empty, which fails closed; with no configured origin the login, logout and employee/attendance mutations are unavailable (an empty allowlist rejects every Origin) |
 | — (no session secret) | The implementation uses opaque session tokens stored in `user_session`; there is no signed-cookie secret | — | Do not invent `SESSION_SECRET`; nothing reads it |
 
 ### 7.2 Frontend
@@ -646,7 +646,7 @@ This phase does not perform any of those steps and does not claim they have been
 | Network attachment | `docker compose ... config --format json` | `frontend` → `frontend-net` only; `backend` → `frontend-net` + `database-net`; `db` → `database-net` only; `database-net.internal=true` |
 | Config/API bind suites | `.venv/Scripts/python.exe -m pytest -q tests/test_config.py tests/test_api.py` | **216 passed**, exit 0 (includes the 32 new B1 opt-in cases) |
 | Python compile | `.venv/Scripts/python.exe -m compileall -q src tools tests` | exit 0 |
-| Frontend production build | `cd frontend && npm run build` | exit 0; routes unchanged (`/`, `/login`, `/overview`, `/employees`, `/attendance`, `/system-status`, `/api/backend/[...path]`, `/api/v1/auth/[action]`) |
+| Frontend production build | `cd frontend && npm run build` | exit 0; routes unchanged (`/`, `/login`, `/overview`, `/employees`, `/attendance`, `/system-status`, `/api/v1/backend/[...path]`, `/api/v1/auth/[action]`) |
 | Frontend runtime-stage simulation | scratch dir (`package.json`, lockfile, `next.config.ts`, built `.next`, `public`) → `npm ci --omit=dev` → `npm run start -- -p 3123` | exit 0; Next.js 16.4.6 ready in 871 ms, `next.config.ts` loaded, `GET /` → 307 redirect. Host Node simulation, **not** a container run |
 | Whitespace | `git diff --check` | exit 0 |
 

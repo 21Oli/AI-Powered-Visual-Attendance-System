@@ -256,6 +256,20 @@ def call(
     resolved: list[tuple[str, str]] = []
     if token is not None:
         resolved.append(("cookie", f"{SESSION_COOKIE.name}={token}"))
+    supplied_origin = any(
+        key.lower() == "origin" for key, _ in (headers or [])
+    )
+    if (
+        method.upper() in {"POST", "PATCH", "PUT", "DELETE"}
+        and not supplied_origin
+        and not path.startswith(f"{API_PREFIX}/auth/")
+    ):
+        # CP6b-R2: cookie-authenticated mutations require a trusted Origin, and
+        # the same-origin BFF forwards the browser's. This suite is about RBAC,
+        # so the realistic browser Origin is supplied here unless the test is
+        # deliberately exercising Origin behaviour itself. The dedicated origin
+        # suite (test_api_mutation_origin.py) exercises the refusals.
+        resolved.append(("origin", TEST_ORIGIN))
     if body is not None:
         resolved.append(("content-type", "application/json"))
     resolved.extend(headers or [])

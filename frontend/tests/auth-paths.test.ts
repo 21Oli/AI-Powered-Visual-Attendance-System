@@ -27,7 +27,7 @@ describe("safeReturnPath", () => {
       "/login",
       "/login?next=/overview",
       "/api/v1/auth/me",
-      "/api/backend/api/v1/health",
+      "/api/v1/backend/api/v1/health",
       "//evil.test/overview",
       "///evil.test",
       "https://evil.test/overview",

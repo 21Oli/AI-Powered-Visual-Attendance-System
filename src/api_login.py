@@ -42,6 +42,16 @@ staging/production default until exact URLs are supplied) rejects everything.
 The back-end does **not** compare ``Origin`` to ``Host`` and never consults
 ``X-Forwarded-Host``/``X-Forwarded-Proto``: the browser's origin is the trusted
 value, and the same-origin Next.js proxy forwards it unchanged for this route.
+
+CP6b-R2 extends the same parser and the same allowlist to the business
+mutations that carry the session cookie
+(:func:`require_trusted_origin_for_mutations_dependency`): once CP6b-R made
+those routes reachable through the BFF with cookie forwarding, ``SameSite=Lax``
+was their only CSRF defence. The mutation guard requires exactly one trusted
+``Origin`` whenever the session cookie is present, so a forged cross-site
+mutation is refused with the identical sanitized ``403 ORIGIN_NOT_ALLOWED``.
+It has no ``Referer`` fallback, no wildcard and no disable switch, and it is
+applied only to ``POST``/``PATCH`` business routes — never to ``GET``.
 """
 
 from __future__ import annotations
@@ -62,7 +72,7 @@ from src.api_request_context import request_id_for
 from src.api_timing import StageTimings, log_login_stages
 from src.audit_schema import AuditAction, AuditOutcome, AuditReasonCode
 from src.audit_service import AuditService
-from src.config import PASSWORD_HASHING, AppSettings
+from src.config import PASSWORD_HASHING, SESSION_COOKIE, AppSettings
 from src.db import DatabaseUnavailableError
 from src.login_throttle import LoginRateLimited, LoginThrottle
 from src.origin import OriginSyntaxError, normalize_origin, origin_is_allowed
@@ -85,6 +95,7 @@ __all__ = [
     "build_login_service",
     "register_login_route",
     "require_trusted_origin_dependency",
+    "require_trusted_origin_for_mutations_dependency",
 ]
 
 #: Exact route this milestone adds (the only login surface).
@@ -301,35 +312,89 @@ class LoginService:
         return LoginResult(principal=principal, token=issued.token)
 
 
-def require_trusted_origin_dependency(
-    settings: AppSettings,
-) -> Callable[[Request], None]:
-    """Build the Origin guard for the login route.
+def _canonical_trusted_origins(settings: AppSettings) -> tuple[str, ...]:
+    """The canonical allowlist, or a hard failure for unvalidated settings.
 
-    Exactly one ``Origin`` header is required and must equal (after
-    canonicalisation) an allowlist entry. Duplicate headers are rejected
-    because Starlette keeps them separately — a proxy that appends rather than
-    replaces must not turn into "first one wins".
+    Settings validate every entry at construction, so an invalid value here
+    means the settings object never came from validated configuration: raise
+    rather than silently dropping the entry (fail closed, loudly).
     """
-    # Settings validate every entry at construction, so an invalid value here
-    # means the settings object never came from validated configuration: raise
-    # rather than silently dropping the entry (fail closed, loudly).
-    trusted = tuple(
+    return tuple(
         normalize_origin(entry) for entry in settings.login_trusted_origins or ()
     )
 
+
+def _require_one_trusted_origin(
+    request: Request, trusted: tuple[str, ...]
+) -> None:
+    """Require exactly one ``Origin`` header that is an allowlist member.
+
+    Duplicate headers are rejected because Starlette keeps them separately — a
+    proxy that appends rather than replaces must not turn into "first one
+    wins".
+    """
+    values = request.headers.getlist("origin")
+    if len(values) != 1:
+        raise OriginNotAllowed()
+    try:
+        origin = normalize_origin(values[0])
+    except OriginSyntaxError:
+        raise OriginNotAllowed() from None
+    if not origin_is_allowed(origin, trusted):
+        raise OriginNotAllowed()
+
+
+def require_trusted_origin_dependency(
+    settings: AppSettings,
+) -> Callable[[Request], None]:
+    """Build the Origin guard for the login (and logout) route.
+
+    Exactly one ``Origin`` header is required and must equal (after
+    canonicalisation) an allowlist entry — unconditionally, because login
+    *establishes* the credential and can therefore be targeted without one.
+    """
+    trusted = _canonical_trusted_origins(settings)
+
     def require_trusted_origin(request: Request) -> None:
-        values = request.headers.getlist("origin")
-        if len(values) != 1:
-            raise OriginNotAllowed()
-        try:
-            origin = normalize_origin(values[0])
-        except OriginSyntaxError:
-            raise OriginNotAllowed() from None
-        if not origin_is_allowed(origin, trusted):
-            raise OriginNotAllowed()
+        _require_one_trusted_origin(request, trusted)
 
     return require_trusted_origin
+
+
+def require_trusted_origin_for_mutations_dependency(
+    settings: AppSettings,
+) -> Callable[[Request], None]:
+    """Origin guard for cookie-authenticated business mutations (CP6b-R2).
+
+    CSRF is only possible against an *ambient* credential, so the guard is
+    scoped to requests that actually present the session cookie:
+
+    * **No session cookie** — nothing ambient can be forged. The route's own
+      authentication dependency rejects the request with the usual ``401``.
+      This keeps non-browser callers that authenticate without a browser
+      cookie (operator tooling, offline test seams) working, and it is
+      deliberately **not** a CSRF bypass: a forged cross-site request is
+      dangerous precisely because the browser attaches a cookie it owns.
+    * **Session cookie present** — the request is CSRF-capable, so exactly one
+      ``Origin`` header must canonicalise to an allowlist member. Missing,
+      duplicated, ``null``, malformed and untrusted origins all raise
+      :class:`OriginNotAllowed` → sanitized ``403 ORIGIN_NOT_ALLOWED``. No
+      ``Referer`` fallback and no ``Host``/``X-Forwarded-*`` inference: the
+      browser-supplied ``Origin`` (forwarded unchanged by the same-origin BFF)
+      is the only accepted evidence.
+
+    The dependency must run **after** the authentication/RBAC dependency so an
+    expired or revoked session still answers ``401`` rather than a misleading
+    origin refusal; that ordering is fixed by parameter position at each route.
+    """
+    trusted = _canonical_trusted_origins(settings)
+
+    def require_trusted_origin_for_mutation(request: Request) -> None:
+        if not request.cookies.get(SESSION_COOKIE.name):
+            return
+        _require_one_trusted_origin(request, trusted)
+
+    return require_trusted_origin_for_mutation
 
 
 #: Failure class → the approved login audit outcome/reason. Unknown account,

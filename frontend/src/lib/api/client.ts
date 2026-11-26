@@ -6,10 +6,14 @@ import { parseErrorEnvelope } from "./types";
  * Same-origin HTTP transport for the dashboard.
  *
  * The browser never talks to FastAPI: dashboard data goes through
- * `/api/backend/...` and the authentication boundary through
+ * `/api/v1/backend/...` and the authentication boundary through
  * `/api/v1/auth/...`, both served by this Next.js application. The backend
  * origin is server-only (`BACKEND_BASE_URL`), so it cannot be learned or
  * overridden from the client.
+ *
+ * The business prefix sits under `/api/v1` on purpose: the session cookie is
+ * `Path=/api/v1`, so a prefix outside it would never receive the cookie and
+ * every business call would be rejected as unauthenticated (CP6b-R).
  *
  * Responses are validated by a caller-supplied parser, so a 2xx status is
  * never treated as proof that the body is the contracted shape, and the
@@ -17,7 +21,7 @@ import { parseErrorEnvelope } from "./types";
  * copied or stored by this module.
  */
 
-export const PROXY_PREFIX = "/api/backend";
+export const PROXY_PREFIX = "/api/v1/backend";
 
 /** The approved routes, expressed once. */
 export const API_PATHS = {
@@ -65,9 +69,9 @@ export interface RequestOptions<T> extends Omit<SendOptions, "url"> {
   readonly search?: URLSearchParams;
   /**
    * `true` addresses the path as-is (the `/api/v1/auth/...` BFF routes), `false`
-   * (the default) routes it through the `/api/backend` dashboard proxy. Both
-   * are same-origin; only the auth boundary must live under `/api/v1` because
-   * that is the session cookie's `Path`.
+   * (the default) routes it through the `/api/v1/backend` dashboard proxy. Both
+   * are same-origin and both live under `/api/v1`, because that is the session
+   * cookie's `Path` — anything outside it is sent without the cookie.
    */
   readonly direct?: boolean;
   readonly parse: (raw: unknown) => T | null;

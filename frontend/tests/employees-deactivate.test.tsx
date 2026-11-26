@@ -125,7 +125,7 @@ describe("employee deactivation", () => {
 
     const posts = fetchMock.mock.calls.filter((call) => call[1]?.method === "POST");
     expect(posts).toHaveLength(1);
-    expect(posts[0]?.[0]).toBe("/api/backend/api/v1/employees/EMP-1/deactivate");
+    expect(posts[0]?.[0]).toBe("/api/v1/backend/api/v1/employees/EMP-1/deactivate");
     expect(posts[0]?.[1]?.body).toBeUndefined();
 
     await waitFor(() => {

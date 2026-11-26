@@ -1,9 +1,13 @@
 /**
- * Server-only proxy policy for `/api/backend/...`.
+ * Server-only proxy policy for the same-origin business BFF at
+ * `/api/v1/backend/...`.
  *
- * Kept free of Next.js imports so the whole allowlist, identifier validation,
- * query rules and upstream-URL construction can be unit-tested directly. The
- * Route Handler is a thin adapter over these functions.
+ * The URL lives under `/api/v1` because the backend's session cookie is issued
+ * with `Path=/api/v1`: a browser only attaches that cookie to `/api/v1/...`
+ * requests, so a BFF path outside that prefix could never be authenticated
+ * (CP6b-R). Kept free of Next.js imports so the whole allowlist, identifier
+ * validation, query rules and upstream-URL construction can be unit-tested
+ * directly. The Route Handler is a thin adapter over these functions.
  */
 
 export type ProxyMethod = "GET" | "POST" | "PATCH";
@@ -57,9 +61,17 @@ interface RouteRule {
   readonly allowsEmployeeQuery: boolean;
   /** Overrides the default body rule (login is a `POST` with a body). */
   readonly acceptsBody?: boolean;
-  /** Login/logout forward the browser's `Origin` (P5.4.5/P5.4.8). */
+  /**
+   * Forward the browser's `Origin` unchanged: login/logout (P5.4.5/P5.4.8) and
+   * every cookie-authenticated mutation (CP6b-R2), which the backend requires
+   * to be exactly one trusted origin.
+   */
   readonly forwardsOrigin?: boolean;
-  /** `/me` and logout forward only the `va_session` cookie (P5.4.8). */
+  /**
+   * Forward exactly the `va_session` cookie upstream: `/me`, logout and every
+   * authenticated business route. Login never does (it has no session yet);
+   * the unauthenticated health route deliberately does not either.
+   */
   readonly forwardsSessionCookie?: boolean;
   /** Login/logout pass the backend's `Set-Cookie` back to the browser. */
   readonly forwardsSetCookie?: boolean;
@@ -70,6 +82,17 @@ interface RouteRule {
  * authentication routes (`login`, `me`, `logout`). Nothing else is reachable
  * through the proxy — there is no wildcard, no arbitrary method and no
  * client-supplied upstream URL anywhere in this table.
+ *
+ * `forwardsSessionCookie` is the only credential-carrying flag. It is set on
+ * the authenticated business routes and on `/me`/logout — never on login
+ * (there is no session yet) and never on the public health route. The decision
+ * is table-driven, so a route that is not in this list cannot receive the
+ * cookie at all: the allowlist match happens before the header is attached.
+ *
+ * `forwardsOrigin` is the CSRF half of the same policy (CP6b-R2): the four
+ * cookie-authenticated mutations forward the browser's `Origin` unchanged so
+ * the backend can require exactly one trusted origin. Safe reads do not
+ * forward it, and it is never synthesised when the browser sent none.
  */
 const ROUTE_RULES: readonly RouteRule[] = [
   { method: "GET", pattern: ["api", "v1", "health"], allowsEmployeeQuery: false },
@@ -95,36 +118,51 @@ const ROUTE_RULES: readonly RouteRule[] = [
     forwardsSessionCookie: true,
     forwardsSetCookie: true,
   },
-  { method: "POST", pattern: ["api", "v1", "employees"], allowsEmployeeQuery: false },
+  {
+    method: "POST",
+    pattern: ["api", "v1", "employees"],
+    allowsEmployeeQuery: false,
+    forwardsSessionCookie: true,
+    forwardsOrigin: true,
+  },
   {
     method: "GET",
     pattern: ["api", "v1", "employees"],
     allowsEmployeeQuery: true,
+    forwardsSessionCookie: true,
   },
   {
     method: "GET",
     pattern: ["api", "v1", "employees", ":employee_id"],
     allowsEmployeeQuery: false,
+    forwardsSessionCookie: true,
   },
   {
     method: "PATCH",
     pattern: ["api", "v1", "employees", ":employee_id"],
     allowsEmployeeQuery: false,
+    forwardsSessionCookie: true,
+    forwardsOrigin: true,
   },
   {
     method: "POST",
     pattern: ["api", "v1", "employees", ":employee_id", "deactivate"],
     allowsEmployeeQuery: false,
+    forwardsSessionCookie: true,
+    forwardsOrigin: true,
   },
   {
     method: "GET",
     pattern: ["api", "v1", "attendance"],
     allowsEmployeeQuery: false,
+    forwardsSessionCookie: true,
   },
   {
     method: "POST",
     pattern: ["api", "v1", "attendance", ":employee_id", "checkout"],
     allowsEmployeeQuery: false,
+    forwardsSessionCookie: true,
+    forwardsOrigin: true,
   },
 ];
 
@@ -136,9 +174,9 @@ export interface MatchedRoute {
   readonly allowsEmployeeQuery: boolean;
   /** Only POST /employees, PATCH /employees/{id} and login carry a body. */
   readonly acceptsBody: boolean;
-  /** Login and logout forward the browser's `Origin` header unchanged. */
+  /** Login, logout and authenticated mutations forward `Origin` unchanged. */
   readonly forwardsOrigin: boolean;
-  /** `/me` and logout forward only the `va_session` cookie. */
+  /** Forward the `va_session` cookie upstream (authenticated routes only). */
   readonly forwardsSessionCookie: boolean;
   /** Login and logout pass the backend's `Set-Cookie` to the browser. */
   readonly forwardsSetCookie: boolean;

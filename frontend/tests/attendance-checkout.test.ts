@@ -43,7 +43,7 @@ describe("checkout request construction", () => {
     await checkoutEmployee("EMP-1");
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "/api/backend/api/v1/attendance/EMP-1/checkout",
+      "/api/v1/backend/api/v1/attendance/EMP-1/checkout",
     );
     expect(firstInit()?.method).toBe("POST");
     expect(firstInit()?.credentials).toBe("same-origin");
@@ -67,7 +67,7 @@ describe("checkout request construction", () => {
     await checkoutEmployee("EMP 1");
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "/api/backend/api/v1/attendance/EMP%201/checkout",
+      "/api/v1/backend/api/v1/attendance/EMP%201/checkout",
     );
   });
 
@@ -86,7 +86,7 @@ describe("checkout request construction", () => {
     await checkoutEmployee("EMP-1");
 
     const url = String(fetchMock.mock.calls[0]?.[0]);
-    expect(url.startsWith("/api/backend/")).toBe(true);
+    expect(url.startsWith("/api/v1/backend/")).toBe(true);
     expect(url.includes("://")).toBe(false);
   });
 });

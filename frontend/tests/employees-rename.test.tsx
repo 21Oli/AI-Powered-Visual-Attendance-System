@@ -60,7 +60,7 @@ describe("employee detail", () => {
     expect(screen.getByText("Active")).toBeDefined();
     expect(screen.getByText("2026-01-01")).toBeDefined();
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "/api/backend/api/v1/employees/EMP-1",
+      "/api/v1/backend/api/v1/employees/EMP-1",
     );
   });
 

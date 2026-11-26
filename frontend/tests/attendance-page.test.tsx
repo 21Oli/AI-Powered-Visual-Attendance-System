@@ -150,7 +150,7 @@ describe("attendance page: data loading", () => {
     });
     // Call order: employee page 1, journal, then employee page 2 (after=A).
     expect(fetchMock.mock.calls[1]?.[0]).toBe(
-      "/api/backend/api/v1/attendance",
+      "/api/v1/backend/api/v1/attendance",
     );
     expect(fetchMock.mock.calls[2]?.[0]).toContain("after=A");
   });

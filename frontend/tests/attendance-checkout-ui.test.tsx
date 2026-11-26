@@ -333,7 +333,7 @@ describe("checkout confirmation", () => {
 
     const posts = postCalls();
     expect(posts).toHaveLength(1);
-    expect(String(posts[0]?.[0])).toBe("/api/backend/api/v1/attendance/A/checkout");
+    expect(String(posts[0]?.[0])).toBe("/api/v1/backend/api/v1/attendance/A/checkout");
     expect(posts[0]?.[1]?.body).toBeUndefined();
     const headers = new Headers(posts[0]?.[1]?.headers);
     expect(headers.get("content-type")).toBeNull();

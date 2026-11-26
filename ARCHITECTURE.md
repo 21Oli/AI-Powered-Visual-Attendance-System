@@ -1032,17 +1032,51 @@ the journal schema version (still 1), or the decision authority.
   `OriginNotAllowed` → sanitized `403 ORIGIN_NOT_ALLOWED`. `Host`, `X-Forwarded-Host`,
   `X-Forwarded-Proto` and similar headers are never consulted. An empty
   allowlist fails closed, so staging/production login and logout are
-  unavailable until their exact origins are configured.
+  unavailable until their exact origins are configured. The same guard now also
+  covers the four cookie-authenticated mutations (CP6b-R2) — see the business
+  BFF CSRF handling bullet below.
 * **Proxy.** One strict allowlist (`src/lib/server/proxy.ts`) serves two
   same-origin entry points through one transport (`src/lib/server/handler.ts`):
-  the Phase 4 dashboard proxy at `/api/backend/...` and the P5.4.8
+  the dashboard business BFF at `/api/v1/backend/...` and the P5.4.8
   authentication boundary at `/api/v1/auth/...`. Exactly three auth pairs
   exist — `POST /auth/login`, `GET /auth/me`, `POST /auth/logout` — and every
-  Phase 4 route keeps its behaviour. The auth paths live under `/api/v1`
-  deliberately: the session cookie is issued with `Path=/api/v1`, so a
-  `/api/backend` URL would never receive it, and widening the cookie path
-  would weaken the approved policy. No wildcard, arbitrary destination,
-  dynamic method or open-proxy behaviour exists.
+  Phase 4 route keeps its behaviour. **Both** entry points live under
+  `/api/v1` deliberately: the session cookie is issued with `Path=/api/v1`, so
+  a browser only attaches it to `/api/v1/...` requests and a BFF outside that
+  prefix can never be authenticated (CP6b-R moved the business BFF from
+  `/api/backend` for exactly this reason). Widening the cookie path was
+  considered and rejected: the narrow scope is the approved policy, so the
+  route moved instead. No wildcard, arbitrary destination, dynamic method or
+  open-proxy behaviour exists.
+* **Business BFF credential handling (CP6b-R).** The cookie is forwarded on
+  behalf of the browser only for the eight allowlisted authenticated business
+  routes and for `/me`/logout — never for login (no session yet) and never for
+  the public health route. The allowlist match happens first, so a route that
+  is not in the table cannot receive the cookie at all; the destination stays
+  the fixed server-only `BACKEND_BASE_URL`, no `Authorization`, `X-User-Id` or
+  other client header is passed through, and a missing/malformed/duplicated
+  cookie simply yields no cookie header, leaving the backend's generic 401 as
+  the authority. The backend still validates the session and decides RBAC, so
+  cookie presence is never treated as authentication.
+* **Business BFF CSRF handling (CP6b-R2).** Once cookie forwarding made the
+  four cookie-authenticated mutations reachable through the BFF (employee
+  create/update/deactivate and attendance checkout), those routes also became
+  CSRF-capable. The backend enforces `Origin` on them through
+  `require_trusted_origin_for_mutations_dependency` — exactly one `Origin`
+  header must canonicalise to an allowlist entry — and the BFF forwards the
+  browser's `Origin` unchanged on exactly those four routes so the check is
+  end-to-end. The guard is scoped to requests that actually present the session
+  cookie (a forged cross-site request is dangerous precisely because the browser
+  attaches its own cookie); cookie-less callers are decided by authentication
+  and answer `401`, and the guard runs after authentication so an expired
+  session stays `401` rather than a misleading `403`. Safe reads forward no
+  `Origin` and carry no guard. There is no `Referer` fallback, no `Host` or
+  `X-Forwarded-*` inference, no wildcard origin and no CSRF-token framework;
+  `SameSite=Lax` remains the browser-side layer and the Origin check is the
+  server-side one. The allowlist is the existing `ATTENDANCE_TRUSTED_ORIGINS`
+  configuration login already requires, so no new setting was added; an empty
+  allowlist fails closed, which means the mutations are unavailable until the
+  exact dashboard origin is configured.
 * **Authentication BFF (P5.4.8).** Login and logout forward the browser's
   `Origin` unchanged (never synthesised); `/me` and logout forward **only** the
   `va_session` cookie, extracted from the browser header and syntax-checked, so

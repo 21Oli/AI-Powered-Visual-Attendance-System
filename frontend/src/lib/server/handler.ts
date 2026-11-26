@@ -15,12 +15,15 @@ import type { ProxyMethod } from "./proxy";
 /**
  * The one same-origin proxy implementation.
  *
- * Both entry points use it: `/api/backend/...` (the Phase 4 dashboard proxy)
- * and `/api/v1/auth/...` (the P5.4.8 authentication boundary, whose URL path
- * must live under `/api/v1` so the backend's `Path=/api/v1` session cookie is
- * actually sent by the browser). The allowlist, query rules, identifier
- * validation and upstream construction are the same strict table in both
- * cases — there is no second, looser policy.
+ * Both entry points use it: `/api/v1/backend/...` (the dashboard business BFF)
+ * and `/api/v1/auth/...` (the P5.4.8 authentication boundary). Both URL paths
+ * live under `/api/v1` for one reason: the backend's session cookie is issued
+ * with `Path=/api/v1`, so the browser only attaches it to `/api/v1/...`
+ * requests. A business BFF outside that prefix could never be authenticated —
+ * that was the CP6b defect, and widening the cookie path was rejected in favour
+ * of keeping it narrow. The allowlist, query rules, identifier validation and
+ * upstream construction are the same strict table in both cases — there is no
+ * second, looser policy.
  *
  * It never accepts a destination from the client, never follows redirects,
  * never adds CORS headers, and never logs a body, cookie, token or payload.
@@ -107,16 +110,20 @@ async function handle(
     headers["content-type"] = "application/json";
   }
   if (matched.forwardsOrigin) {
-    // Login/logout only: forward the browser's Origin exactly as received. It
-    // is never synthesized — an absent Origin stays absent so the backend
-    // rejects the request — and no other client header is passed through.
+    // Login/logout and the cookie-authenticated mutations only: forward the
+    // browser's Origin exactly as received (the backend's trusted-origin guard
+    // is the CSRF check). It is never synthesized — an absent Origin stays
+    // absent so the backend rejects the request — and no other client header
+    // is passed through.
     const origin = request.headers.get("origin");
     if (origin !== null) {
       headers.origin = origin;
     }
   }
   if (matched.forwardsSessionCookie) {
-    // `/me` and logout only: exactly the `va_session` cookie, never the rest.
+    // Authenticated routes only (never login, never health): exactly the
+    // `va_session` cookie, never the rest. The route has already matched the
+    // allowlist at this point, so a non-approved route never reaches here.
     const cookie = extractSessionCookie(request.headers.get("cookie"));
     if (cookie !== null) {
       headers.cookie = cookie;

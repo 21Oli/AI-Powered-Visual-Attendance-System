@@ -39,16 +39,16 @@ afterEach(() => {
 
 describe("URL construction", () => {
   it("always targets the same-origin proxy", () => {
-    expect(buildProxyUrl("/api/v1/health")).toBe("/api/backend/api/v1/health");
+    expect(buildProxyUrl("/api/v1/health")).toBe("/api/v1/backend/api/v1/health");
     const search = new URLSearchParams({ limit: "20" });
     expect(buildProxyUrl("/api/v1/employees", search)).toBe(
-      "/api/backend/api/v1/employees?limit=20",
+      "/api/v1/backend/api/v1/employees?limit=20",
     );
   });
 
   it("omits the query string when there is nothing to send", () => {
     expect(buildProxyUrl("/api/v1/attendance", new URLSearchParams())).toBe(
-      "/api/backend/api/v1/attendance",
+      "/api/v1/backend/api/v1/attendance",
     );
   });
 });
@@ -61,7 +61,7 @@ describe("requestJson", () => {
 
     expect(result).toHaveLength(1);
     const [url, init] = fetchMock.mock.calls[0] ?? [];
-    expect(url).toBe("/api/backend/api/v1/employees?limit=100");
+    expect(url).toBe("/api/v1/backend/api/v1/employees?limit=100");
     expect(init?.method).toBe("GET");
     expect(init?.body).toBeUndefined();
     expect(init?.credentials).toBe("same-origin");

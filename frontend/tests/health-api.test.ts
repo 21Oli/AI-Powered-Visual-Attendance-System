@@ -30,7 +30,7 @@ describe("health API client", () => {
     expect(result).toEqual({ status: "ok" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [input, init] = fetchMock.mock.calls[0] ?? [];
-    expect(String(input)).toBe("/api/backend/api/v1/health");
+    expect(String(input)).toBe("/api/v1/backend/api/v1/health");
     expect(init?.method ?? "GET").toBe("GET");
     expect(init?.body).toBeUndefined();
     expect(new Headers(init?.headers).get("content-type")).toBeNull();

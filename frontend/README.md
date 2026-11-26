@@ -93,7 +93,7 @@ DASHBOARD_DATA_MODE=fixtures
 | `/employees` | Employees | **functional** (client component) |
 | `/attendance` | Attendance | **functional** — read-only journal + operator check-out (dynamic) |
 | `/system-status` | System Status | **functional** — backend API health (dynamic) |
-| `/api/backend/[...path]` | — | **proxy** (dynamic, server-only) |
+| `/api/v1/backend/[...path]` | — | **proxy** (dynamic, server-only) |
 | any other path | — | `not-found` |
 
 ## API architecture
@@ -106,7 +106,7 @@ Overview / Employees / Attendance (client components)
   ▼
 src/lib/api/client.ts        typed JSON transport, response validation
   ▼
-/api/backend/[...path]       Route Handler: allowlist + policy
+/api/v1/backend/[...path]    Route Handler: allowlist + policy
   ▼
 BACKEND_BASE_URL             server-only env
   ▼
@@ -138,7 +138,7 @@ FastAPI (loopback)  →  PostgreSQL / JSONL journal
 | `src/lib/employees/errors.ts` | API failure → employee form field mapping |
 | `src/components/employees/` | directory, pagination, create form, detail/rename |
 | `src/components/ui/` | `TextField`, `ConfirmDialog`, `StatusMessage` |
-| `src/app/api/backend/[...path]/route.ts` | thin Route Handler adapter |
+| `src/app/api/v1/backend/[...path]/route.ts` | thin Route Handler adapter |
 
 ### Proxy allowlist
 
@@ -173,6 +173,29 @@ Security behaviour:
 * **Failures are sanitized**: `502 BACKEND_UNAVAILABLE`, `504 BACKEND_TIMEOUT`,
   `502 BACKEND_EMPTY_RESPONSE`, `500 PROXY_INTERNAL_ERROR` — no upstream URL,
   stack trace, driver message or payload is returned or logged.
+* **Auth-aware prefix (CP6b-R).** The BFF lives at `/api/v1/backend/...` because
+  the session cookie is issued with `Path=/api/v1`: the browser only attaches it
+  to `/api/v1/...` requests, so a prefix outside it could never be
+  authenticated. The cookie path is not widened to make a proxy path work.
+* **Session forwarding.** The `va_session` cookie is forwarded — extracted and
+  syntax-checked, never logged, never persisted, never put in a query or a
+  response body — only for the eight allowlisted authenticated business routes
+  and for `/api/v1/auth/{me,logout}`. Login and the public health route never
+  receive it. The allowlist is matched *before* the header is attached, the
+  destination stays the fixed server-only origin, and no client header
+  (`Origin` excepted on login/logout and on the four cookie-authenticated
+  mutations — see below) is passed through. The backend still validates the
+  session and decides RBAC: a missing, malformed or stale cookie is forwarded
+  as no cookie at all and the backend's own 401/403 is preserved.
+* **Origin forwarding (CP6b-R2).** The browser's `Origin` is forwarded
+  unchanged on exactly four routes — `POST /api/v1/employees`,
+  `PATCH /api/v1/employees/{id}`, `POST /api/v1/employees/{id}/deactivate`,
+  `POST /api/v1/attendance/{id}/checkout` — so the backend's trusted-origin
+  guard (the CSRF check) can require exactly one trusted origin end-to-end.
+  It is never synthesised: an absent `Origin` stays absent and the backend
+  fails closed. Safe reads, `/me`, the public health route and arbitrary
+  routes never receive it, and the allowlist match happens before any header
+  is attached, so a non-approved path cannot get it.
 * **No CORS headers** are added and no data is cached (`cache-control: no-store`).
 
 ## Overview metric definitions
@@ -409,7 +432,7 @@ Measured on 2026-11-12 (Node v24.21.0, npm 11.19.0):
 | `npm run lint` | exit 0, 0 problems |
 | `npm run typecheck` | exit 0 |
 | `npm run test` | exit 0 — **457 passed / 457**, 31 suites, ~71 s |
-| `npm run build` | exit 0 — static `/`, `/_not-found`, `/employees`; dynamic `/attendance`, `/overview`, `/system-status` and `/api/backend/[...path]` |
+| `npm run build` | exit 0 — static `/`, `/_not-found`, `/employees`; dynamic `/attendance`, `/overview`, `/system-status` and `/api/v1/backend/[...path]` |
 
 ## Known limitations
 

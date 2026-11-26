@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { GET, PATCH, POST } from "../src/app/api/backend/[...path]/route";
+import { GET, PATCH, POST } from "../src/app/api/v1/backend/[...path]/route";
+import { PROXY_PREFIX, buildProxyUrl } from "../src/lib/api/client";
 
 const BACKEND = "http://backend.test:8000";
 
@@ -19,7 +20,7 @@ function call(
     headers?: Record<string, string>;
   } = {},
 ) {
-  const url = `http://localhost:3000/api/backend/${path}${
+  const url = `http://localhost:3000/api/v1/backend/${path}${
     options.query === undefined ? "" : `?${options.query}`
   }`;
   const request = new Request(url, {
@@ -149,7 +150,7 @@ describe("proxy allowlist", () => {
 
   it("does not expose a DELETE handler at all", async () => {
     const routeModule: Record<string, unknown> = await import(
-      "../src/app/api/backend/[...path]/route"
+      "../src/app/api/v1/backend/[...path]/route"
     );
     expect(routeModule.DELETE).toBeUndefined();
     expect(routeModule.PUT).toBeUndefined();
@@ -416,15 +417,20 @@ describe("proxy login route (P5.4.5)", () => {
     expect(headers.origin).toBeUndefined();
   });
 
-  it("does not forward Origin for the business routes", async () => {
-    await call("POST", "api/v1/employees", {
-      body: JSON.stringify({ employee_id: "E1", full_name: "A Name" }),
-      headers: { origin: ORIGIN },
-    });
+  it("does not forward Origin for the business reads", async () => {
+    for (const path of [
+      "api/v1/employees",
+      "api/v1/employees/EMP-1",
+      "api/v1/attendance",
+    ]) {
+      await call("GET", path, { headers: { origin: ORIGIN } });
+    }
 
-    const [, init] = fetchMock.mock.calls[0] ?? [];
-    const headers = (init as RequestInit).headers as Record<string, string>;
-    expect(headers.origin).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    for (const call of fetchMock.mock.calls) {
+      const headers = (call[1] as RequestInit).headers as Record<string, string>;
+      expect(headers.origin).toBeUndefined();
+    }
   });
 
   it("never forwards arbitrary client headers", async () => {
@@ -717,5 +723,263 @@ describe("proxy logout route (P5.4.8)", () => {
 
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(init.body).toBeUndefined();
+  });
+});
+
+describe("proxy session cookie forwarding (CP6b-R)", () => {
+  const TOKEN_COOKIE = "va_session=the-token";
+  const browserHeaders = {
+    cookie: "theme=dark; va_session=the-token; tracking=1",
+    authorization: "Bearer client-token",
+    "x-user-id": "admin-1",
+    "x-forwarded-host": "attendance.test.invalid",
+  };
+
+  const authenticated: ReadonlyArray<{
+    method: "GET" | "POST" | "PATCH";
+    path: string;
+    body?: string;
+  }> = [
+    {
+      method: "POST",
+      path: "api/v1/employees",
+      body: JSON.stringify({ employee_id: "E1", full_name: "A Name" }),
+    },
+    { method: "GET", path: "api/v1/employees" },
+    { method: "GET", path: "api/v1/employees/EMP-1" },
+    {
+      method: "PATCH",
+      path: "api/v1/employees/EMP-1",
+      body: JSON.stringify({ full_name: "New Name" }),
+    },
+    { method: "POST", path: "api/v1/employees/EMP-1/deactivate" },
+    { method: "GET", path: "api/v1/attendance" },
+    { method: "POST", path: "api/v1/attendance/EMP-1/checkout" },
+  ];
+
+  it.each(authenticated)(
+    "forwards the session cookie for $method /$path",
+    async (entry) => {
+      await call(entry.method, entry.path, {
+        body: entry.body,
+        headers: browserHeaders,
+      });
+
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      const request = init as RequestInit;
+      const headers = request.headers as Record<string, string>;
+
+      expect(String(url)).toBe(`${BACKEND}/${entry.path}`);
+      expect(request.method).toBe(entry.method);
+      expect(headers.cookie).toBe(TOKEN_COOKIE);
+      // Exactly one credential, and nothing else the browser sent.
+      expect(Object.keys(headers).sort()).toEqual(
+        entry.body === undefined
+          ? ["accept", "cookie"]
+          : ["accept", "content-type", "cookie"],
+      );
+      expect(JSON.stringify(headers)).not.toContain("client-token");
+      expect(JSON.stringify(headers)).not.toContain("admin-1");
+      expect(JSON.stringify(headers)).not.toContain("attendance.test.invalid");
+      expect(JSON.stringify(headers)).not.toContain("dark");
+      expect(JSON.stringify(headers)).not.toContain("tracking");
+    },
+  );
+
+  it("keeps the JSON body intact while forwarding the cookie", async () => {
+    const payload = JSON.stringify({ employee_id: "E1", full_name: "A Name" });
+    await call("POST", "api/v1/employees", {
+      body: payload,
+      headers: browserHeaders,
+    });
+
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(request.body).toBe(payload);
+    expect((request.headers as Record<string, string>).cookie).toBe(TOKEN_COOKIE);
+  });
+
+  it("sends no cookie at all when the browser has none, and preserves the 401", async () => {
+    fetchMock.mockResolvedValueOnce(
+      upstreamJson(
+        {
+          error: {
+            code: "AUTHENTICATION_REQUIRED",
+            message: "Authentication is required.",
+          },
+        },
+        401,
+      ),
+    );
+
+    const response = await call("GET", "api/v1/employees", {
+      headers: { cookie: "theme=dark" },
+    });
+
+    expect(response.status).toBe(401);
+    const headers = (fetchMock.mock.calls[0]?.[1] as RequestInit)
+      .headers as Record<string, string>;
+    expect(headers.cookie).toBeUndefined();
+    expect((await bodyOf(response)).error).toMatchObject({
+      code: "AUTHENTICATION_REQUIRED",
+    });
+  });
+
+  it("preserves a backend 403 unchanged", async () => {
+    fetchMock.mockResolvedValueOnce(
+      upstreamJson(
+        { error: { code: "FORBIDDEN", message: "Insufficient permission." } },
+        403,
+      ),
+    );
+
+    const response = await call("POST", "api/v1/employees/EMP-1/deactivate", {
+      headers: browserHeaders,
+    });
+
+    expect(response.status).toBe(403);
+    expect((await bodyOf(response)).error).toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it.each([
+    "va_session=a; va_session=b",
+    "va_session=",
+    "va_session=bad value",
+  ])(
+    "ignores a malformed session cookie (%s) instead of treating it as a session",
+    async (cookie) => {
+      await call("GET", "api/v1/employees/EMP-1", { headers: { cookie } });
+
+      const headers = (fetchMock.mock.calls[0]?.[1] as RequestInit)
+        .headers as Record<string, string>;
+      expect(headers.cookie).toBeUndefined();
+    },
+  );
+
+  it("does not forward the cookie to the public health route", async () => {
+    await call("GET", "api/v1/health", { headers: browserHeaders });
+
+    const headers = (fetchMock.mock.calls[0]?.[1] as RequestInit)
+      .headers as Record<string, string>;
+    expect(headers.cookie).toBeUndefined();
+    expect(Object.keys(headers).sort()).toEqual(["accept"]);
+  });
+
+  it("never forwards the cookie to an unapproved route or method", async () => {
+    expect((await call("GET", "api/v1/admin", { headers: browserHeaders })).status).toBe(404);
+    // An unapproved shape has no rule at all; an approved path with the wrong
+    // method is refused as 405 before any cookie could be attached.
+    expect(
+      (await call("PATCH", "api/v1/attendance/EMP-1", { headers: browserHeaders })).status,
+    ).toBe(404);
+    expect(
+      (await call("GET", "api/v1/employees/EMP-1/deactivate", { headers: browserHeaders })).status,
+    ).toBe(405);
+    // No self-recursion: the BFF prefix cannot be re-entered as a backend path.
+    expect(
+      (await call("GET", "api/v1/backend/api/v1/employees", { headers: browserHeaders })).status,
+    ).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("never returns the session cookie in the response body or headers", async () => {
+    fetchMock.mockResolvedValueOnce(
+      upstreamJson({ employees: [], count: 0, limit: 100, next_after: null }),
+    );
+
+    const response = await call("GET", "api/v1/employees", {
+      headers: browserHeaders,
+    });
+
+    expect(await response.text()).not.toContain("the-token");
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("keeps the business BFF inside the session cookie's Path=/api/v1 scope", () => {
+    // The regression pin for CP6b: a prefix outside `/api/v1` would never
+    // receive the browser's cookie, and every business call would be a 401.
+    expect(PROXY_PREFIX).toBe("/api/v1/backend");
+    expect(buildProxyUrl("/api/v1/employees")).toBe(
+      "/api/v1/backend/api/v1/employees",
+    );
+  });
+});
+
+describe("proxy Origin forwarding for authenticated mutations (CP6b-R2)", () => {
+  const ORIGIN = "https://attendance.test.invalid";
+
+  const mutations: ReadonlyArray<{
+    method: "POST" | "PATCH";
+    path: string;
+    body?: string;
+  }> = [
+    {
+      method: "POST",
+      path: "api/v1/employees",
+      body: JSON.stringify({ employee_id: "E1", full_name: "A Name" }),
+    },
+    {
+      method: "PATCH",
+      path: "api/v1/employees/EMP-1",
+      body: JSON.stringify({ full_name: "New Name" }),
+    },
+    { method: "POST", path: "api/v1/employees/EMP-1/deactivate" },
+    { method: "POST", path: "api/v1/attendance/EMP-1/checkout" },
+  ];
+
+  it.each(mutations)(
+    "forwards the browser Origin unchanged for $method /$path",
+    async (entry) => {
+      await call(entry.method, entry.path, {
+        body: entry.body,
+        headers: { origin: ORIGIN, cookie: "va_session=the-token" },
+      });
+
+      const [, init] = fetchMock.mock.calls[0] ?? [];
+      const headers = (init as RequestInit).headers as Record<string, string>;
+      // The backend's trusted-origin guard reads this exact value.
+      expect(headers.origin).toBe(ORIGIN);
+      expect(headers.cookie).toBe("va_session=the-token");
+      expect(Object.keys(headers).sort()).toEqual(
+        entry.body === undefined
+          ? ["accept", "cookie", "origin"]
+          : ["accept", "content-type", "cookie", "origin"],
+      );
+    },
+  );
+
+  it.each(mutations)(
+    "never synthesizes an Origin for $method /$path when the browser sent none",
+    async (entry) => {
+      await call(entry.method, entry.path, {
+        body: entry.body,
+        headers: { cookie: "va_session=the-token" },
+      });
+
+      const headers = (fetchMock.mock.calls[0]?.[1] as RequestInit)
+        .headers as Record<string, string>;
+      // Absent stays absent: the backend must fail closed, not be helped.
+      expect(headers.origin).toBeUndefined();
+      expect(headers.cookie).toBe("va_session=the-token");
+    },
+  );
+
+  it("forwards an untrusted Origin as-is so the backend can refuse it", async () => {
+    await call("POST", "api/v1/employees/EMP-1/deactivate", {
+      headers: { origin: "https://evil.test", cookie: "va_session=the-token" },
+    });
+
+    const headers = (fetchMock.mock.calls[0]?.[1] as RequestInit)
+      .headers as Record<string, string>;
+    expect(headers.origin).toBe("https://evil.test");
+  });
+
+  it("never forwards Origin to an unapproved route, even with a cookie", async () => {
+    const response = await call("POST", "api/v1/admin", {
+      headers: { origin: ORIGIN, cookie: "va_session=the-token" },
+    });
+
+    expect(response.status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

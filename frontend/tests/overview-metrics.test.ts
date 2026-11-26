@@ -81,10 +81,10 @@ describe("employee pagination", () => {
     expect(employees.map((entry) => entry.employee_id)).toEqual(["A", "B", "C", "D"]);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[1]?.[0]).toBe(
-      "/api/backend/api/v1/employees?limit=100&after=B",
+      "/api/v1/backend/api/v1/employees?limit=100&after=B",
     );
     expect(fetchMock.mock.calls[2]?.[0]).toBe(
-      "/api/backend/api/v1/employees?limit=100&after=C",
+      "/api/v1/backend/api/v1/employees?limit=100&after=C",
     );
   });
 

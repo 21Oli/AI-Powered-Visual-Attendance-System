@@ -58,6 +58,12 @@ Design rules (unchanged from the foundation step)
   (:mod:`src.authz`): one explicit permission per endpoint, the identity only
   from the validated ``va_session`` session, ``401`` when unauthenticated and
   sanitized ``403 PERMISSION_DENIED`` when the role lacks the permission.
+  CP6b-R2 adds the CSRF layer those cookie-authenticated mutations need: the
+  four state-changing business routes (employee create/update/deactivate and
+  attendance checkout) additionally require exactly one trusted ``Origin``
+  whenever the request presents the session cookie, answered as the sanitized
+  ``403 ORIGIN_NOT_ALLOWED`` before any business work; safe ``GET`` routes are
+  unchanged, and the identity/RBAC decision still comes from the session.
   ``GET /api/v1/health`` stays anonymous, and login/logout/``me`` keep their
   own contracts — they never carry a business permission. The served inventory
   is the eight business routes plus login, logout and me.
@@ -107,6 +113,7 @@ from src.api_login import (
     OriginNotAllowed,
     build_login_service,
     register_login_route,
+    require_trusted_origin_for_mutations_dependency,
 )
 from src.api_logout import LOGOUT_PATH, register_logout_route
 from src.api_me import ME_PATH, current_principal_dependency, register_me_route
@@ -937,6 +944,17 @@ def create_app(
         """The single RBAC dependency used by every protected business route."""
         return Depends(permission_dependency(permission, resolve_principal))
 
+    # CP6b-R2: one Origin guard for the cookie-authenticated mutations that the
+    # same-origin BFF exposes. It applies only when a session cookie is present
+    # (the CSRF-capable case) and runs after authentication, so an expired
+    # session still answers 401 while a forged cross-site mutation answers the
+    # sanitized 403 ORIGIN_NOT_ALLOWED. Safe (GET) routes carry no guard. The
+    # allowlist is the existing trusted-origin configuration login already
+    # requires — no new setting, no wildcard, fail closed when it is empty.
+    mutation_origin_guard = Depends(
+        require_trusted_origin_for_mutations_dependency(resolved_settings)
+    )
+
     app = FastAPI(
         title="Visual Attendance System API (Phase 3, development)",
         # Doc URLs disabled: the served route inventory must be exactly
@@ -1018,6 +1036,7 @@ def create_app(
         payload: EmployeeCreateRequest,
         request: Request,
         principal: AuthenticatedPrincipal = guard(Permission.EMPLOYEES_CREATE),
+        _origin: None = mutation_origin_guard,
     ) -> JSONResponse:
         """Create one employee; duplicate ID → 409, invalid input → 422.
 
@@ -1133,6 +1152,7 @@ def create_app(
         payload: EmployeeUpdateRequest,
         request: Request,
         principal: AuthenticatedPrincipal = guard(Permission.EMPLOYEES_UPDATE),
+        _origin: None = mutation_origin_guard,
     ) -> JSONResponse:
         """Update ``full_name`` only; missing → 404, invalid name → 422."""
         from src.employee import EmployeeValidationError
@@ -1180,6 +1200,7 @@ def create_app(
         employee_id: str,
         request: Request,
         principal: AuthenticatedPrincipal = guard(Permission.EMPLOYEES_DEACTIVATE),
+        _origin: None = mutation_origin_guard,
     ) -> JSONResponse:
         """Set ``is_active = FALSE``; missing → 404. Idempotent by nature
         (deactivating an inactive employee returns the same row)."""
@@ -1252,6 +1273,7 @@ def create_app(
         request: Request,
         body: CheckoutRequest | None = None,
         principal: AuthenticatedPrincipal = guard(Permission.ATTENDANCE_CHECKOUT),
+        _origin: None = mutation_origin_guard,
     ) -> JSONResponse:
         """Operator check-out: 201 only after the durable journal append."""
         from src.attendance_store import (
