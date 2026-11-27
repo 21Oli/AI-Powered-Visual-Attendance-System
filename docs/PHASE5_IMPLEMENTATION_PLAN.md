@@ -32,11 +32,12 @@ whole on 2026-11-20**, with that BLOCKED verification and the disclosed product
 limitations accepted as out of scope; the record is
 `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`. Acceptance does not convert any BLOCKED
 or unverified item into a pass, and no milestone's "implemented" status alone
-implies acceptance. **Phase 6 is implemented offline** (backend and frontend
-Dockerfiles, `docker-compose.yml`, `.dockerignore`, placeholder-only env template,
-deployment documentation and acceptance evidence) and is **not accepted**; Phase 7
-has not been started. See `docs/PHASE6_DOCKER_DEPLOYMENT.md` and
-`docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md`.**
+implies acceptance. **Phase 6 is COMPLETE — accepted by the owner WITH FINDINGS on
+2026-11-27** (backend and frontend Dockerfiles, `docker-compose.yml`,
+`.dockerignore`, placeholder-only env template, deployment documentation and
+acceptance evidence; validated live in the CP6b activation checkpoints), and
+**Phase 7 is UNLOCKED — NOT STARTED**. See `docs/PHASE6_DOCKER_DEPLOYMENT.md` §13.3
+and §17, and `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`.**
 
 Phase 5 adds operator accounts, sessions and role-based access to the
 attendance system. It is delivered as small, separately reviewable steps. This
@@ -78,7 +79,7 @@ relational table), and does not introduce biometric storage of any kind.
 | P5.7 | Frontend authentication and session integration (§10.2, `docs/P5_7_FRONTEND_AUTHENTICATION.md`) | **Implemented and accepted as part of Phase 5** — login page, session restoration, protected routes, sign-out; offline tests, lint, typecheck and production build green |
 | P5.8 | Role-aware UI and frontend security hardening (§10, `docs/P5_8_ROLE_AWARE_UI_SECURITY.md`) | **Implemented and accepted as part of Phase 5** — mirrored permission model, navigation and action gating, access-denied screen, 401/403/503 handling; offline tests, lint, typecheck and production build green. User-administration and audit screens deliberately not built |
 | P5.9 | Final security regression, integration review and Phase 5 acceptance (§10) | **Implemented; review complete** — one audit-correlation defect found and fixed, real-PostgreSQL verification still **BLOCKED**. Phase 5 was **accepted by the owner** on 2026-11-20 with disclosed limitations (`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`, `docs/P5_9_PHASE5_FINAL_ACCEPTANCE.md`) |
-| P6 | Docker, containerization and deployment readiness (§11) | **Implemented; B1 resolved in source; NOT accepted** — Dockerfiles, Compose, `.dockerignore`, placeholder env template, deployment docs and acceptance evidence. B1 resolved by the explicit, default-off `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND` opt-in, which lets the Compose backend bind `0.0.0.0` while publishing no host port. Docker build/runtime not run here (`docs/PHASE6_DOCKER_DEPLOYMENT.md`, `docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md`) |
+| P6 | Docker, containerization and deployment readiness (§11) | **COMPLETE — accepted by the owner WITH FINDINGS (2026-11-27)** — Dockerfiles, Compose, `.dockerignore`, placeholder env template, deployment docs and acceptance evidence. B1 resolved by the explicit, default-off `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND` opt-in, which lets the Compose backend bind `0.0.0.0` while publishing no host port. Docker build/runtime were later validated live in the CP6b activation checkpoints; accepted findings F1–F7 in `docs/PHASE6_DOCKER_DEPLOYMENT.md` §17 |
 
 Each milestone is gated on owner review of the previous one. No milestone
 starts early, and no milestone may require a live database or secrets without a
@@ -692,9 +693,9 @@ P5.6–P5.9 are implemented and committed, and P5.9's integrated review is compl
 **Phase 5 as a whole was accepted by the owner on 2026-11-20**, with the
 real-PostgreSQL concurrency verification for P5.6 recorded as **BLOCKED** and the
 disclosed product limitations accepted as out of Phase 5 scope
-(`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`). Phase 6 is implemented offline and is
-**not accepted**; Phase 7 is not started and may not be pulled forward without a
-separate owner instruction.
+(`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`). Phase 6 is **complete and accepted by the
+owner with findings (2026-11-27)**; Phase 7 is **unlocked but not started** and may
+not be pulled forward without a separate owner instruction.
 
 ### 10.1 P5.6 — User administration and secure first-Admin provisioning (accepted by the owner; PostgreSQL concurrency verification BLOCKED)
 
@@ -1058,11 +1059,14 @@ verification for P5.6 remains **BLOCKED** and is recorded as such. Phase 5 was
 disclosed limitations; the decision is recorded in
 `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`, not inferred from this plan.
 
-## 11. Phase 6 — Docker, containerization and deployment readiness (implemented, **not accepted**)
+## 11. Phase 6 — Docker, containerization and deployment readiness (**COMPLETE — accepted with findings, 2026-11-27**)
 
 Phase 6 was authorized by the owner on 2026-11-20 after Phase 5 was accepted with
-its disclosed limitations. It is implemented offline and is **not accepted**;
-owner acceptance is a separate decision and Phase 7 has not been started.
+its disclosed limitations. It was implemented offline, then validated live in the
+CP6b activation checkpoints and **accepted by the owner WITH FINDINGS on
+2026-11-27** (`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`;
+`docs/PHASE6_DOCKER_DEPLOYMENT.md` §13.3, §17). Phase 7 is **unlocked but not
+started**.
 
 **Delivered**
 

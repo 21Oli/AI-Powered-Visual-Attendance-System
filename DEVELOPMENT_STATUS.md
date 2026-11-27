@@ -3,7 +3,135 @@
 What is actually completed, in progress, blocked, or not started.
 Updated after every verified step — never ahead of implementation.
 
-## Current Phase 5 milestone status (reconciled 2026-11-14)
+## Current project milestone status (reconciled 2026-11-27)
+
+**CURRENT POSITION: POST-PHASE-6 — PRE-PHASE-7**
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1 | Computer Vision Core (Steps 01–15) | Complete — Steps 14/15 carried known limitations (empirical CV evaluation BLOCKED on consented labelled data) |
+| 2 | Attendance / business rules | Complete (previously recorded; unchanged by this reconciliation) |
+| 3 | PostgreSQL + FastAPI | Complete — eight endpoints (Step 40) |
+| 4 | Web dashboard | Complete — Phase 4 acceptance recorded at Step 50 (P4.9) |
+| 5 | Security / RBAC / audit | Complete — owner-accepted 2026-11-20 with disclosed limitations; real-PostgreSQL Tier-2 concurrency **BLOCKED** |
+| 6 | Docker / deployment | **COMPLETE — ACCEPTED WITH FINDINGS (2026-11-27)** |
+| 7 | Advanced Liveness + Optimization | **UNLOCKED — NOT STARTED** |
+
+Phase 6 acceptance covers deployment scope only. The application is **not complete
+and not production-ready**.
+
+### Phase 6 acceptance summary (2026-11-27)
+
+| Area | Status |
+| --- | --- |
+| Docker deployment architecture | PASS |
+| Docker container runtime | PASS |
+| Backend/frontend/database integration | PASS |
+| Backend OpenCV runtime dependency repair | PASS |
+| Frontend BFF integration | PASS |
+| Authentication | PASS |
+| Session lifecycle | PASS WITH FINDINGS |
+| Employee lifecycle | PASS |
+| Employee persistence | PASS |
+| Audit integrity | PASS |
+| Origin protection | PASS WITH RUNTIME LIMITATIONS |
+| Database integrity | PASS |
+| Attendance API integration (read-only endpoint) | PASS |
+| Attendance check-in/checkout lifecycle | UNTESTED |
+| Biometric recognition | UNVERIFIED |
+| Role-specific RBAC runtime | UNTESTED |
+| Automated tests | PASS WITH FINDINGS |
+| Data integrity | PASS |
+| Runtime stability | PASS |
+
+### Phase 6 verified deployment/runtime baseline
+
+- Backend, frontend and database containers were healthy at final validation, with
+  unchanged container/image IDs and zero restarts.
+- Backend and frontend authenticated API integration was verified through the
+  same-origin BFF.
+- Login, `/auth/me`, employee collection and individual reads, employee update,
+  employee deactivation, attendance read and logout were exercised.
+- The synthetic employee lifecycle was verified end-to-end: read → update →
+  cross-read → deactivate → persistence/cross-read.
+- Employee update and deactivation audit intent/result events were verified.
+- Audit chain integrity passed verification (19 → 25 records, sequence `1..25`).
+- Anonymous protected API access was denied.
+- The employee collection contract was verified as
+  `{employees, count, limit, next_after}`.
+- Employee data remained persisted after the lifecycle operations.
+- Attendance storage, embedding storage and model storage were empty at final
+  validation.
+- No Git writes, commits, Docker restarts or direct database mutations were
+  performed during the final authenticated lifecycle checkpoint.
+- The logout request returned `HTTP 204` and session revocation was confirmed from
+  database state (`revoked_at`) and audit evidence.
+- The offline suite at HEAD `d88658b` reported **4,141 passed, 1 failed, 43
+  skipped** (exit 1) — see F3.
+
+Evidence: `tmp/cp6b-activation/CP6-Authenticated-Lifecycle-Resume-report.md`
+(§22 matrix, §23 findings, §24 decision) and
+`docs/PHASE6_DOCKER_DEPLOYMENT.md` §13.3 / §17. The `tmp/cp6b-activation/` reports
+are **untracked working-tree files**, not committed history.
+
+### Accepted Phase 6 findings and limitations
+
+- **F1 — residual sessions.** One live session (`ee1a3532…`, absolute expiry
+  `2026-11-28 02:44:54Z`) and one expired-but-unrevoked session (`b8ee3b04…`) from
+  earlier checkpoints remain. Credentials were unavailable for normal revocation and
+  no direct database session manipulation was authorized.
+- **F2 — logout replay verification.** Logout succeeded (`HTTP 204`), revocation was
+  verified and the audit record was present, but the probe stopped before testing
+  replay because it incorrectly expected a JSON body on `204`. **Logout replay was
+  not verified** in the final checkpoint.
+- **F3 — automated test finding.** `test_cli_refuses_a_wrong_target_before_connecting`
+  fails because the guard refuses the target as `target_forbidden_database` rather
+  than the expected `target_database_mismatch` when the workspace `.env` names the
+  application database. The guard remained fail-closed. **The suite is not fully
+  passing** and must not be reported as such.
+- **F4 — attendance lifecycle.** Attendance read was verified (empty dataset). The
+  check-in/checkout lifecycle remains **UNTESTED**: no check-in API route is
+  available.
+- **F5 — biometric recognition.** Not validated end-to-end; embedding and model
+  storage were empty during deployment validation. Status: **UNVERIFIED**.
+- **F6 — role-specific RBAC runtime.** Admin runtime was exercised. HR Manager,
+  Operator and Auditor runtime behaviour remains **UNTESTED** — those identities do
+  not exist and user creation was outside the authorized scope.
+- **F7 — runtime security validation.** The origin guard implementation and
+  forged-`Origin` probes were verified during **prior** checkpoints; authenticated
+  forged-`Origin` testing was not repeated in the final lifecycle checkpoint. This is
+  prior-checkpoint evidence, not a fresh final-checkpoint test.
+
+Accepted findings are historical record. They are not resolved, removed or
+reclassified by this documentation checkpoint.
+
+### Outside Phase 6 scope
+
+Production readiness, TLS/reverse-proxy hardening, secret management, backup/restore
+drills, attendance lifecycle verification, biometric accuracy evaluation, non-Admin
+role verification, load/performance measurement, and the Phase 5 real-PostgreSQL
+Tier-2 concurrency verification (still **BLOCKED**).
+
+### Phase 7 starting position
+
+**Phase 7 — Advanced Liveness + Optimization**
+
+**Status: UNLOCKED — NOT STARTED**
+
+No Phase 7 implementation, tests, source changes or optimization work is
+authorized. The original roadmap defines Phase 7 only by name, so:
+
+> Phase 7 is unlocked. Detailed Phase 7 scope, architecture, acceptance criteria,
+> and implementation plan will be established in a separate Phase 7 preflight and
+> planning checkpoint before any code changes.
+
+Next checkpoint sequence: **Phase 7 Preflight → Architecture/Scope Review →
+Implementation Plan → Explicit Authorization → Implementation.**
+
+---
+
+## Historical — Phase 5 milestone status (reconciled 2026-11-14; superseded by the
+status above, preserved as written)
 
 | Milestone | Scope | Status |
 | --- | --- | --- |

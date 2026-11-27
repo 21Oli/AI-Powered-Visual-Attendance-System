@@ -6,7 +6,20 @@ faces, assesses their quality, recognizes enrolled people against stored
 embeddings, and turns temporally verified recognitions into structured
 attendance events.
 
-**Status:** Phase 1 (Computer Vision Core) — Steps 10 (face
+**Status:** **Phase 6 (Docker / deployment) — COMPLETE, ACCEPTED WITH FINDINGS
+(2026-11-27).** Phase 7 (Advanced Liveness + Optimization) is **UNLOCKED — NOT
+STARTED**. Current position: **post-Phase-6 / pre-Phase-7**.
+
+Phase 6 acceptance covers deployment scope only; the application is **not fully
+complete or production-ready**. Still outstanding: attendance check-in/checkout
+lifecycle **untested** (no check-in route), biometric recognition **unverified**
+(embedding and model storage empty), non-Admin runtime RBAC **untested**, two
+residual sessions, logout replay not verified, and one known environment-coupled
+test failure (4,141 passed / 1 failed / 43 skipped). See
+[DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) and
+[docs/PHASE6_DOCKER_DEPLOYMENT.md](docs/PHASE6_DOCKER_DEPLOYMENT.md) §17.
+
+**Phase 1 record.** Phase 1 (Computer Vision Core) — Steps 10 (face
 recognition), 11 (temporal / multi-frame verification), 12
 (unknown-face handling), and 13 (attendance event engine) complete.
 Step 14 (testing & evaluation): software regression green (654
@@ -544,11 +557,13 @@ environment variables, migration procedure and backup/rollback practice.
 `docker compose config` validates: the Compose backend binds `0.0.0.0` under the
 explicit, default-off `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND` opt-in and publishes no
 host port, so the frontend container can reach it over the private network.
-Outside Compose the API stays loopback-only. No Docker build was executed in this
-environment, so the container path is reviewed but unrun;
-`docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md` records the exact checks and the B1
-resolution. Phase 6 is implemented but **not accepted**, and Phase 7 has not
-started.
+Outside Compose the API stays loopback-only. The container path was subsequently
+built, started and validated live in the CP6b activation checkpoints (three healthy
+containers, zero restarts); `docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md` records the
+offline review and `docs/PHASE6_DOCKER_DEPLOYMENT.md` §13.3 the runtime validation.
+Phase 6 is **complete and accepted with findings** (2026-11-27,
+[docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md));
+Phase 7 is **unlocked but not started**.
 
 Copy `.env.example` to `.env` and replace every `CHANGE_ME`; never commit `.env`.
 

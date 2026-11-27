@@ -69,18 +69,50 @@ A face being recognized does NOT automatically mean attendance is recorded.
 (Completion markers are updated only after a step is verified. See
 DEVELOPMENT_STATUS.md for details.)
 
-## Later phases (blocked until Phase 1 is stable)
+## Later phases — roadmap status (updated 2026-11-27)
 
 ```text
-PHASE 2 → Attendance/business rules
-PHASE 3 → PostgreSQL + FastAPI
-PHASE 4 → Web dashboard
-PHASE 5 → Security / RBAC / audit
-PHASE 6 → Docker / deployment
-PHASE 7 → Advanced liveness + optimization
+PHASE 2 → Attendance/business rules          ✅ complete
+PHASE 3 → PostgreSQL + FastAPI               ✅ complete
+PHASE 4 → Web dashboard                      ✅ complete (P4.9 acceptance)
+PHASE 5 → Security / RBAC / audit            ✅ complete — owner-accepted
+                                             2026-11-20 with disclosed
+                                             limitations (real-PostgreSQL
+                                             Tier-2 concurrency BLOCKED)
+PHASE 6 → Docker / deployment                ✅ COMPLETE — ACCEPTED WITH
+                                             FINDINGS (2026-11-27)
+PHASE 7 → Advanced liveness + optimization   ◻ UNLOCKED — NOT STARTED
 ```
 
-These phases are intentionally out of scope until Phase 1 is complete.
+**Current position: post-Phase-6 / pre-Phase-7.**
+
+Phase 6 acceptance covers deployment scope only. It does not mean the application
+is complete or production-ready. The accepted Phase 6 findings — two residual
+sessions, logout replay not verified, one environment-coupled test failure,
+attendance check-in/checkout lifecycle untested, biometric recognition unverified,
+non-Admin runtime RBAC untested, and authenticated forged-`Origin` not re-tested —
+are recorded in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md` and
+`docs/PHASE6_DOCKER_DEPLOYMENT.md` §17, and are not repaired or reclassified by
+this roadmap update.
+
+### Phase 7 — Advanced Liveness + Optimization
+
+**Status: UNLOCKED — NOT STARTED**
+
+The original roadmap defines Phase 7 only by name. No detailed Phase 7 scope,
+architecture, acceptance criteria or task list is established here, and no Phase 7
+implementation is authorized. Phase 7 is unlocked. Detailed Phase 7 scope,
+architecture, acceptance criteria, and implementation plan will be established in
+a separate Phase 7 preflight and planning checkpoint before any code changes.
+
+Intended checkpoint sequence:
+
+```text
+Phase 7 Preflight → Architecture/Scope Review → Implementation Plan
+→ Explicit Authorization → Implementation
+```
+
+Do not begin Phase 7 without that authorization.
 
 ## Intended repository structure
 

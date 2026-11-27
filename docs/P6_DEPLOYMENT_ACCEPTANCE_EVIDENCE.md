@@ -1,11 +1,22 @@
 # P6 — Deployment acceptance evidence
 
-**Status:** implemented; blocker **B1 resolved in source** (explicit, default-off
-non-loopback bind opt-in) — **pending owner review**; **not accepted**.
-**Recommendation:** **B1 RESOLVED — READY FOR REVIEW**.
+**Status (2026-11-27): Phase 6 is COMPLETE — ACCEPTED WITH FINDINGS.** Owner
+acceptance is recorded in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`.
 
-Docker image builds and container startup were **not** executed: no Docker daemon
-was available. Nothing in this document claims otherwise.
+**This document is preserved as written: the offline review record.** It was
+produced while Phase 6 awaited owner review and no Docker daemon was available, so
+it states — correctly for its own checks — that no image was built and no container
+was started. Status at the time: implemented; B1 resolved in source; not accepted;
+recommendation **B1 RESOLVED — READY FOR REVIEW**.
+
+**Reconciliation, 2026-11-27.** A later validation in the CP6b activation
+checkpoints built, started and exercised the three-container Compose topology on a
+host with a Docker daemon (three healthy containers, zero restarts, authenticated
+employee lifecycle, audit integrity). That runtime evidence is in
+`tmp/cp6b-activation/CP6-Authenticated-Lifecycle-Resume-report.md` (untracked) and
+is summarised in `docs/PHASE6_DOCKER_DEPLOYMENT.md` §13.3 and §17; the accepted
+findings are F1–F7 there. The statements below are not reworded to imply the
+earlier checkpoint ran Docker.
 
 ---
 
@@ -218,3 +229,13 @@ the container path itself remains unexecuted until a live Docker run is authoriz
 
 Do not treat this document as acceptance. Phase 6 acceptance must be recorded in
 `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`, and Phase 7 must not start until then.
+
+---
+
+**Reconciliation, 2026-11-27 — recommendation superseded.** The live validation and
+the owner acceptance described in the header have since happened. Phase 6 is
+**COMPLETE — ACCEPTED WITH FINDINGS**; Phase 7 is **UNLOCKED — NOT STARTED**. The
+append-only decision record is `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`; the runtime
+checks and the accepted findings (F1–F7) are in
+`docs/PHASE6_DOCKER_DEPLOYMENT.md` §17. Item 5 of §7 ("Do not start Phase 7 until
+Phase 6 is accepted") is satisfied by that acceptance record.

@@ -1,8 +1,10 @@
 # Phase 6 — Docker, Containerization & Deployment Readiness
 
-**Status:** implemented; **B1 resolved in source** by an explicit, default-off non-loopback bind opt-in (§2.1); **not accepted** — B1 awaits owner review, and Docker builds/runtime remain unverified.
-**Recommendation:** B1 RESOLVED — READY FOR REVIEW. The artifacts are complete and every runnable check passed; the container path itself is still unexecuted.
-**Do not mark Phase 6 accepted here.** Owner acceptance is a separate decision.
+**Status:** **Phase 6 — COMPLETE, ACCEPTED WITH FINDINGS (2026-11-27).** The container artifacts are implemented, B1 is resolved in source by an explicit, default-off non-loopback bind opt-in (§2.1), and the Compose topology was built, started and validated live in the CP6b activation checkpoints (§13.3). The acceptance decision and its findings are recorded in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md` and §17.
+
+**Scope boundary:** acceptance covers Phase 6 deployment scope only. It does not mean the application is complete or production-ready: the attendance check-in/checkout lifecycle is **UNTESTED**, biometric recognition is **UNVERIFIED**, and non-Admin runtime RBAC is **UNTESTED** (§14, §17).
+
+**Document history:** this document was originally written while Phase 6 awaited owner review and no Docker daemon was available. §13.1, §13.2 and the earlier acceptance text are preserved as written; §13.3 and §17 record the later runtime validation and the acceptance decision. Acceptance is the owner's decision, not this document's.
 
 **Source of truth:** the repository files this document describes. Every command, path, port and variable below was inspected from actual source, not assumed. Where a value is not determinable from the source, it is stated as “to be set by the operator” and never invented.
 
@@ -661,9 +663,33 @@ This phase does not perform any of those steps and does not claim they have been
 - Camera, attendance and biometric paths.
 - Any public deployment.
 
+### 13.3 Live deployment validation (after the offline review)
+
+The environment was later brought up with a reachable Docker daemon in the CP6b
+activation checkpoints, and the topology was exercised end to end. Evidence lives
+in the untracked checkpoint reports under `tmp/cp6b-activation/` (principally
+`CP6-Authenticated-Lifecycle-Resume-report.md` §22–§24).
+
+| Check | Evidence | Result |
+|---|---|---|
+| Container runtime | `docker ps` / `docker inspect`: three containers, same image IDs, all `healthy`, `restarts=0`, start times unchanged | PASS |
+| Deployment topology | database and backend publish no host ports; `database-net` is `internal: true`; backend is the only dual-homed container; frontend not attached to `database-net` | PASS |
+| Database readiness | PostgreSQL 16.16, schema ledger versions 1–2, reads and writes served | PASS |
+| Frontend / BFF | `/` → `307` to `/overview`; `/login` → `200 text/html`; `/api/v1/backend/api/v1/health` → `200 {"status":"ok"}`; unlisted and traversal paths → `404 PROXY_ROUTE_NOT_ALLOWED` | PASS |
+| Anonymous denial | `GET /employees`, `GET /attendance`, `GET /auth/me` → `401 AUTHENTICATION_REQUIRED`; forged-`Origin` mutation without a credential → `401` | PASS |
+| Authentication | interactive Admin login `200`, four-field identity payload, `HttpOnly`/`Secure`/`SameSite` cookie | PASS |
+| Employee lifecycle | individual read `200`; collection `200` `{employees, count, limit, next_after}`; rename `200` (ID and timestamp preserved); deactivate `200` `is_active=false` with the row retained; cross-reads agree | PASS |
+| Employee persistence | individual and collection re-reads after both mutations agree; audit pairs durable | PASS |
+| Attendance read | `200` `{count:0, events:[], incomplete_trailing_record:false}` | PASS for the read; lifecycle **UNTESTED** (no check-in route) |
+| Logout | `204`; session `revoked_at` recorded; `auth.logout` audited | PASS; replay not verified (F2) |
+| Audit integrity | five read-only verifications, 19 → 25 records, sequence `1..25`, hash chain PASS, exactly one intent+result pair per mutation | PASS |
+| Storage | attendance, embedding and model volumes mounted and **empty**; audit volume holds one active journal segment | PASS (emptiness only) |
+| Runtime stability | container IDs, image IDs and start times unchanged; zero restarts throughout | PASS |
+| Offline suite at HEAD `d88658b` | `.venv` pytest: **4,141 passed, 1 failed, 43 skipped**, exit 1 | **FAIL** — one environment-coupled test, F3 |
+
 ## 14. Known limitations
 
-### B1 — resolved by explicit opt-in, pending review
+### B1 — resolved by explicit opt-in (accepted 2026-11-27)
 
 The loopback-only rule is unchanged by default. Containerized deployment uses
 `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND=1`, set explicitly in the Compose `backend`
@@ -684,9 +710,10 @@ Security implications, stated plainly:
   `API_HOST` to a loopback value; otherwise the backend refuses to start. That
   fail-closed behaviour is intentional.
 
-Residual risk: no Docker build or container start has been executed here, so the
-container path is reviewed but unrun (§13.2). B1 therefore awaits owner review and
-a live verification run.
+Residual risk (original review): no Docker build or container start had been
+executed at review time, so the container path was reviewed but unrun (§13.2). That
+gap was closed by the live validation in §13.3, and the owner accepted Phase 6 with
+findings on 2026-11-27.
 
 ### Other limitations
 
@@ -728,19 +755,88 @@ Before exposing this application publicly:
 
 ## 17. Phase 6 acceptance status
 
-Phase 6 is implemented and **not accepted**; owner acceptance is a separate
-decision. Status: blocker **B1 is resolved in source** (explicit default-off bind
-opt-in) and awaits owner review. The Compose topology now requests the bind the
-backend actually accepts, with the backend still unpublished. Docker image builds
-and container startup remain **unverified** — no Docker daemon was available — so
-B1 must be re-verified with a live build before Phase 6 can be reviewed as
-deployable.
+**Phase 6 — Docker/Deployment: COMPLETE — ACCEPTED WITH FINDINGS (2026-11-27).**
+The decision is recorded in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`.
 
-Acceptance decisions are recorded in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`.
-Phase 6 stays implemented-but-not-accepted, and Phase 7 does not start, until the
-owner records that acceptance there. This section records status only; the
-evidence in §13 and in `docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md` is not
-acceptance.
+**Phase 7 — Advanced Liveness + Optimization: UNLOCKED — NOT STARTED.**
+Current position: post-Phase-6 / pre-Phase-7. The application is **not** complete
+and **not** production-ready.
+
+### 17.1 Acceptance summary
+
+| Area | Status |
+|---|---|
+| Docker deployment architecture | PASS |
+| Docker container runtime | PASS |
+| Backend/frontend/database integration | PASS |
+| Backend OpenCV runtime dependency repair | PASS |
+| Frontend BFF integration | PASS |
+| Authentication | PASS |
+| Session lifecycle | PASS WITH FINDINGS |
+| Employee lifecycle | PASS |
+| Employee persistence | PASS |
+| Audit integrity | PASS |
+| Origin protection | PASS WITH RUNTIME LIMITATIONS |
+| Database integrity | PASS |
+| Attendance API integration (read-only endpoint) | PASS |
+| Attendance check-in/checkout lifecycle | UNTESTED |
+| Biometric recognition | UNVERIFIED |
+| Role-specific RBAC runtime | UNTESTED |
+| Automated tests | PASS WITH FINDINGS |
+| Data integrity | PASS |
+| Runtime stability | PASS |
+
+### 17.2 Accepted findings (preserved, not resolved by acceptance)
+
+- **F1 — residual sessions.** One live session (`ee1a3532…`, absolute expiry
+  `2026-11-28 02:44:54Z`) and one expired-but-unrevoked session (`b8ee3b04…`)
+  remain from earlier checkpoints. Their credentials are unrecoverable and direct
+  database session manipulation was not authorized.
+- **F2 — logout replay not verified.** Logout returned `204` and revocation was
+  confirmed from `revoked_at` plus the audit record, but the probe's teardown
+  expected a JSON body on `204` and stopped before the replay request. The probe
+  was not re-run, because that would repeat the employee mutations.
+- **F3 — one failing automated test.** At HEAD `d88658b`: **4,141 passed, 1 failed,
+  43 skipped**, exit 1. The failure is
+  `tests/test_provision_negative_schema_cases.py::test_cli_refuses_a_wrong_target_before_connecting`,
+  which expects `target_database_mismatch` and receives `target_forbidden_database`
+  because the workspace `.env` names the application database. The guard still
+  fails closed with the expected usage exit code. **The suite is not fully
+  passing** and is not described as such anywhere in this repository.
+- **F4 — attendance lifecycle UNTESTED.** No check-in route exists, so no
+  legitimate open attendance event can exist and the checkout path was not
+  attempted; fabricating events was prohibited.
+- **F5 — biometric recognition UNVERIFIED.** Attendance, embedding and model
+  storage were all empty during validation, so the recognition pipeline cannot be
+  validated in this deployment.
+- **F6 — non-Admin runtime RBAC UNTESTED.** Only an Admin identity exists. HR
+  Manager, Operator and Auditor runtime behaviour is unverified; source review and
+  the offline suite are the only evidence for them.
+- **F7 — authenticated forged-Origin not re-tested.** The origin guard and
+  forged-`Origin` probes were verified in **earlier** checkpoints; the
+  authenticated forged-`Origin` case was not repeated in the final lifecycle
+  checkpoint. Recorded as prior evidence, not as a fresh test.
+
+### 17.3 Out of Phase 6 scope
+
+Production readiness, TLS/reverse-proxy hardening, secret management, backup
+restore drills, attendance lifecycle verification, biometric accuracy evaluation,
+non-Admin role verification, load/performance measurement, and real-PostgreSQL
+Tier-2 concurrency verification (still **BLOCKED** from Phase 5).
+
+### 17.4 Phase 7 starting position
+
+Phase 7 is the next planned phase and is unlocked. No Phase 7 scope, architecture,
+acceptance criteria or implementation plan is defined by this document; those will
+be established in a separate Phase 7 preflight and planning checkpoint:
+
+```text
+Phase 7 Preflight → Architecture/Scope Review → Implementation Plan
+→ Explicit Authorization → Implementation
+```
+
+Do not begin Phase 7 without that authorization. This section records acceptance
+status only.
 
 ---
 
@@ -756,4 +852,7 @@ acceptance.
 - `docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md`
 - `docs/PHASE5_IMPLEMENTATION_PLAN.md` (Phase 6 status line added)
 
-**Do not treat any of the above as owner acceptance.** Phase 6 is complete for offline review only.
+**Do not treat any of the above as owner acceptance.** Owner acceptance is a
+separate decision and is recorded in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`:
+Phase 6 was **accepted with findings on 2026-11-27**, and Phase 7 is
+**unlocked but not started**.
