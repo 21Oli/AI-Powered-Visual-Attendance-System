@@ -1,0 +1,94 @@
+### TS
+2026-11-27T14:41:40Z
+### git
+C:/Users/olibe/Desktop/AI-Powered-Visual-Attendance-System
+main
+387daf18fc126c90f10815323ef40918382a1beb
+ M backend/Dockerfile
+?? tmp/cp6b-activation/
+--- diff stat
+warning: in the working copy of 'backend/Dockerfile', LF will be replaced by CRLF the next time Git touches it
+ backend/Dockerfile | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+--- cached
+### containers
+5e1cd0c7c954 | attendance-backend | ai-powered-visual-attendance-system-backend | Up 18 minutes (healthy)
+3373b039a865 | attendance-frontend | ai-powered-visual-attendance-system-frontend | Up About an hour (healthy)
+9e538e13d202 | attendance-db | postgres:16-bookworm | Up 2 hours (healthy)
+54b8659b79f3 | academic-assignment-helper-backend | academic-assignment-helper-backend | Up 2 hours
+9bfc71136937 | academic-assignment-helper-db | pgvector/pgvector:pg16 | Up 2 hours
+9996ecada74e | n8n | n8nio/n8n | Up 2 hours
+BE id=5e1cd0c7c954fba3e717a61a85eaf7e6333161d550cd496b6c29edf30f7ce458 img=sha256:a1f12b8b370d32f579738205ac918baefb2a24e8b3869bf8084eeed8185e9ba1 created=2026-11-27T14:22:08.59844669Z started=2026-11-27T14:23:21.965120759Z restarts=0 health=healthy
+FE id=3373b039a8659fde134e3fd57bb617528ddb1ed96b068c0342ea8952f7581ea9 img=sha256:e7404eaaaf430bf11398a68100fe4da677aec7d178086a59ef084a61ca90fa3e created=2026-11-27T13:17:09.112662812Z started=2026-11-27T13:17:21.667445061Z restarts=0
+DB id=9e538e13d2023abb342e2a3a3675f5fe79a2b3daca0d9fa76f65643a8464986a img=sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37 created=2026-11-25T13:59:09.272990305Z started=2026-11-27T13:02:42.714259667Z restarts=0
+### deployed source identity
+daa3964d716f1e9e4aecffe0f2c68e112d7b59dfe871c0ca2e8ba1e6e0a9e96b  /app/src/api.py
+7d35be3624e938f3623fd5269dbc1be957b9533617c19a99e7d161d8300ce67a  /app/src/api_login.py
+17d138689986154467b7a6d9d0ee4c94519231b84b1da4721d5816c5c0348a8a  /app/src/employee_repository.py
+### db identity
+attendance|attendance_admin|16.16 (Debian 16.16-1.pgdg12+1)|0|1|1|5
+### employees
+### users
+admin|Admin|t
+### sessions
+5|4|0
+### schema_version
+1
+2
+### audit verify
+Audit journal verification: PASS
+Journal: /app/data/audit/audit.jsonl
+Manifest entries: 0
+Archived segments: 0
+Active segment: 2026-11-001
+Records verified: 15
+Global sequence: 1..15
+Segments: 1
+First segment: 2026-11-001
+Last segment: 2026-11-001
+First timestamp: 2026-11-25T16:05:23.417222Z
+Last timestamp: 2026-11-27T14:27:51.214236Z
+Final record hash: a0c882b7ece1c77b384b8d8369325e5908d0f17da45b17faf6e321e871fbabb5
+Final manifest hash: none
+Coverage modes: full-record-chain
+Anchor-only segments: (none)
+Segments not content-verified: (none)
+Read-only: no journal, manifest or archive was modified or repaired.
+AUDIT_EXIT=0
+### dirs
+/app/data/attendance:
+total 8
+drwxr-xr-x 2 appuser appuser 4096 Nov 23 17:07 .
+drwxr-xr-x 1 appuser appuser 4096 Nov 27 14:24 ..
+
+/app/data/embeddings:
+total 8
+drwxr-xr-x 2 root    root    4096 Nov 23 17:07 .
+drwxr-xr-x 1 appuser appuser 4096 Nov 27 14:24 ..
+
+/app/models:
+total 12
+drwxr-xr-x 2 root    root    4096 Nov 23 17:07 .
+drwxr-xr-x 1 appuser appuser 4096 Nov 27 14:23 ..
+9530 /app/data/audit/audit.jsonl
+### runtime routes
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json,urllib.request; print(len(json.load(urllib.request.urlopen('http://127.0.0.1:8000/openapi.json'))['paths']))
+                                                    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.14/urllib/request.py", line 187, in urlopen
+    return opener.open(url, data, timeout)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.14/urllib/request.py", line 493, in open
+    response = meth(req, response)
+  File "/usr/local/lib/python3.14/urllib/request.py", line 602, in http_response
+    response = self.parent.error(
+        'http', request, response, code, msg, hdrs)
+  File "/usr/local/lib/python3.14/urllib/request.py", line 531, in error
+    return self._call_chain(*args)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "/usr/local/lib/python3.14/urllib/request.py", line 464, in _call_chain
+    result = func(*args)
+  File "/usr/local/lib/python3.14/urllib/request.py", line 611, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 404: Not Found

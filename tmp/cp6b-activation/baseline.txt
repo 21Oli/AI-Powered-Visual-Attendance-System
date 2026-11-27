@@ -1,0 +1,21 @@
+BASELINE TS: 2026-11-26T18:34:06Z
+=== DB ===
+employees=0
+users=1 active=1
+sessions=3 live=1
+ERROR:  relation "schema_migration" does not exist
+LINE 1: ...rsion::text, ',' ORDER BY version), 'EMPTY') FROM schema_mig...
+                                                             ^
+=== audit ===
+Anchor-only segments: (none)
+Segments not content-verified: (none)
+Read-only: no journal, manifest or archive was modified or repaired.
+   6 3586 /app/data/audit/audit.jsonl
+/app/data/attendance:
+
+/app/data/embeddings:
+
+/app/models:
+ledger=1,2
+audit final hash:
+Final record hash: 4a77bd0d2e88233f7920909cc5e92f85e9e0bda50d1b188594e0bd4657520e9a

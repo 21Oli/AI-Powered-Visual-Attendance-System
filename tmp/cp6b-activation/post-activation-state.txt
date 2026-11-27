@@ -1,0 +1,73 @@
+### TS
+2026-11-27T14:35:31Z
+### counts
+employee|0
+app_user|1
+app_user_active|1
+user_session|5
+### columns
+app_user.created_at
+app_user.is_active
+app_user.password_hash
+app_user.role
+app_user.updated_at
+app_user.user_id
+app_user.username
+app_user.username_key
+employee.created_at
+employee.employee_id
+employee.full_name
+employee.is_active
+user_session.absolute_expires_at
+user_session.expires_at
+user_session.issued_at
+user_session.last_seen_at
+user_session.revoked_at
+user_session.session_token_hash
+user_session.user_id
+### schema_version
+1
+2
+### audit verify
+Audit journal verification: PASS
+Journal: /app/data/audit/audit.jsonl
+Manifest entries: 0
+Archived segments: 0
+Active segment: 2026-11-001
+Records verified: 15
+Global sequence: 1..15
+Segments: 1
+First segment: 2026-11-001
+Last segment: 2026-11-001
+First timestamp: 2026-11-25T16:05:23.417222Z
+Last timestamp: 2026-11-27T14:27:51.214236Z
+Final record hash: a0c882b7ece1c77b384b8d8369325e5908d0f17da45b17faf6e321e871fbabb5
+Final manifest hash: none
+Coverage modes: full-record-chain
+Anchor-only segments: (none)
+Segments not content-verified: (none)
+Read-only: no journal, manifest or archive was modified or repaired.
+AUDIT_EXIT=0
+### dirs
+/app/data/attendance:
+total 8
+drwxr-xr-x 2 appuser appuser 4096 Nov 23 17:07 .
+drwxr-xr-x 1 appuser appuser 4096 Nov 27 14:24 ..
+
+/app/data/embeddings:
+total 8
+drwxr-xr-x 2 root    root    4096 Nov 23 17:07 .
+drwxr-xr-x 1 appuser appuser 4096 Nov 27 14:24 ..
+
+/app/models:
+total 12
+drwxr-xr-x 2 root    root    4096 Nov 23 17:07 .
+drwxr-xr-x 1 appuser appuser 4096 Nov 27 14:23 ..
+9530 /app/data/audit/audit.jsonl
+### backend log census since activation
+LOGS_EXIT=0
+0
+tracebacks:
+0
+restart/startup lines:
+2

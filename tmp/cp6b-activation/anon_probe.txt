@@ -1,0 +1,14 @@
+origin=http://localhost:3000 retries=0
+== credential-free probes ==
+PASS no auth health route: status=404 expected=404 code=<non-json> ms=43.9
+PASS list(no cookie): status=401 expected=401 code=AUTHENTICATION_REQUIRED ms=54.9
+PASS attendance(no cookie): status=401 expected=401 code=AUTHENTICATION_REQUIRED ms=56.7
+PASS create(no cookie, trusted origin): status=401 expected=401 code=AUTHENTICATION_REQUIRED ms=45.4
+PASS deactivate(no cookie, untrusted origin): status=401 expected=401 code=AUTHENTICATION_REQUIRED ms=51.3
+PASS unapproved route: status=404 expected=404/PROXY_ROUTE_NOT_ALLOWED code=PROXY_ROUTE_NOT_ALLOWED ms=49.6
+PASS unexpected method: status=405 expected=405 code=<non-json> ms=46.7
+PASS unsupported query value: status=400 expected=400/PROXY_REQUEST_INVALID code=PROXY_REQUEST_INVALID ms=22.8
+PASS over-long id segment: status=404 expected=404/PROXY_ROUTE_NOT_ALLOWED code=PROXY_ROUTE_NOT_ALLOWED ms=36.4
+PASS dot segment normalised by next: status=308 expected=308 code=<non-json> ms=16.6
+PASS health via business BFF: status=200 expected=200 code=<no-error-envelope> ms=62.4
+ALL_CHECKS_PASSED

@@ -1,0 +1,72 @@
+2026-11-27 14:24:47 | INFO     | src.api | startup guard acquired (api_guard.lock)
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+INFO:     127.0.0.1:48754 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51410 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44830 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     172.19.0.3:45040 - "GET /api/v1/health HTTP/1.1" 200 OK
+2026-11-27 14:26:20 | INFO     | src.api | rejected request: authentication required request_id=0f15e954-384c-4e93-8db6-61c95e890bfb
+INFO:     172.19.0.3:45040 - "GET /api/v1/employees HTTP/1.1" 401 Unauthorized
+2026-11-27 14:26:20 | INFO     | src.api | rejected request: authentication required request_id=b75bc393-1936-422e-b46b-96b0417cbdcf
+INFO:     172.19.0.3:45040 - "GET /api/v1/attendance HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:44842 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44500 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44444 - "GET /api/v1/health HTTP/1.1" 200 OK
+2026-11-27 14:27:44 | INFO     | src.api_timing | login stages outcome=success status=200 total_ms=1591.3 stages=username_lookup=105.7 password_verify=841.2 session_issue=472.0 audit_append=171.0
+INFO:     172.19.0.3:35672 - "POST /api/v1/auth/login HTTP/1.1" 200 OK
+2026-11-27 14:27:44 | INFO     | src.api_timing | auth request completed method=POST route=/api/v1/auth/login status=200 outcome=success duration_ms=1601.0
+INFO:     172.19.0.3:35672 - "GET /api/v1/auth/me HTTP/1.1" 200 OK
+2026-11-27 14:27:45 | INFO     | src.api_timing | auth request completed method=GET route=/api/v1/auth/me status=200 outcome=success duration_ms=329.8
+INFO:     172.19.0.3:35672 - "GET /api/v1/employees HTTP/1.1" 200 OK
+INFO:     172.19.0.3:35672 - "GET /api/v1/attendance HTTP/1.1" 200 OK
+2026-11-27 14:27:46 | WARNING  | src.api | rejected request: untrusted origin request_id=32693b34-89aa-4acd-9545-54c25678c55f
+INFO:     172.19.0.3:35672 - "POST /api/v1/employees HTTP/1.1" 403 Forbidden
+2026-11-27 14:27:46 | WARNING  | src.api | rejected request: untrusted origin request_id=6dee9275-29b0-4369-8569-05e2e60e69d7
+INFO:     172.19.0.3:35672 - "POST /api/v1/employees HTTP/1.1" 403 Forbidden
+2026-11-27 14:27:47 | WARNING  | src.api | rejected request: untrusted origin request_id=dab3507a-9f33-4ab6-9511-472b89945da9
+INFO:     172.19.0.3:35672 - "POST /api/v1/employees HTTP/1.1" 403 Forbidden
+2026-11-27 14:27:47 | WARNING  | src.api | rejected request: untrusted origin request_id=4dfb1e7f-04c6-49b1-b347-76cd0e28acff
+INFO:     172.19.0.3:35672 - "PATCH /api/v1/employees/CP6b-E-NONEXISTENT-0001 HTTP/1.1" 403 Forbidden
+2026-11-27 14:27:47 | WARNING  | src.api | rejected request: untrusted origin request_id=465bc60e-491f-444a-8f1c-b29713063d74
+INFO:     172.19.0.3:35672 - "PATCH /api/v1/employees/CP6b-E-NONEXISTENT-0001 HTTP/1.1" 403 Forbidden
+2026-11-27 14:27:48 | WARNING  | src.api | rejected request: untrusted origin request_id=f3b97933-386d-495d-b290-dff851211ff8
+INFO:     172.19.0.3:35672 - "PATCH /api/v1/employees/CP6b-E-NONEXISTENT-0001 HTTP/1.1" 403 Forbidden
+2026-11-27 14:27:48 | WARNING  | src.api | rejected request: untrusted origin request_id=52ce83b0-8987-4a2c-b0bf-f881057c4be6
+INFO:     172.19.0.3:35672 - "POST /api/v1/employees/CP6b-E-NONEXISTENT-0001/deactivate HTTP/1.1" 403 Forbidden
+2026-11-27 14:27:48 | WARNING  | src.api | rejected request: untrusted origin request_id=8295d9f9-5563-4412-8efc-e1ec65072ae4
+INFO:     172.19.0.3:35672 - "POST /api/v1/employees/CP6b-E-NONEXISTENT-0001/deactivate HTTP/1.1" 403 Forbidden
+2026-11-27 14:27:49 | WARNING  | src.api | rejected request: untrusted origin request_id=be1c6d36-661d-44c9-83ac-5d4ff532a125
+INFO:     172.19.0.3:35672 - "POST /api/v1/employees/CP6b-E-NONEXISTENT-0001/deactivate HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:40066 - "GET /api/v1/health HTTP/1.1" 200 OK
+2026-11-27 14:27:49 | WARNING  | src.api | rejected request: untrusted origin request_id=663e8468-5dc4-43e7-8622-5fa51a6d9a4c
+INFO:     172.19.0.3:35672 - "POST /api/v1/attendance/CP6b-E-NONEXISTENT-0001/checkout HTTP/1.1" 403 Forbidden
+2026-11-27 14:27:49 | WARNING  | src.api | rejected request: untrusted origin request_id=7ddc4d31-c5da-4c59-9810-b93b1ace7f28
+INFO:     172.19.0.3:35672 - "POST /api/v1/attendance/CP6b-E-NONEXISTENT-0001/checkout HTTP/1.1" 403 Forbidden
+2026-11-27 14:27:49 | WARNING  | src.api | rejected request: untrusted origin request_id=3efdfd25-3d48-4315-8f41-1768a015eabd
+INFO:     172.19.0.3:35672 - "POST /api/v1/attendance/CP6b-E-NONEXISTENT-0001/checkout HTTP/1.1" 403 Forbidden
+INFO:     172.19.0.3:35672 - "POST /api/v1/employees HTTP/1.1" 422 Unprocessable Content
+INFO:     172.19.0.3:35672 - "PATCH /api/v1/employees/CP6b-E-NONEXISTENT-0001 HTTP/1.1" 422 Unprocessable Content
+INFO:     172.19.0.3:35672 - "POST /api/v1/employees/CP6b-E-NONEXISTENT-0001/deactivate HTTP/1.1" 404 Not Found
+INFO:     172.19.0.3:35672 - "POST /api/v1/attendance/CP6b-E-NONEXISTENT-0001/checkout HTTP/1.1" 404 Not Found
+INFO:     172.19.0.3:35672 - "POST /api/v1/auth/logout HTTP/1.1" 204 No Content
+2026-11-27 14:27:51 | INFO     | src.api_timing | auth request completed method=POST route=/api/v1/auth/logout status=204 outcome=success duration_ms=269.3
+2026-11-27 14:27:51 | INFO     | src.api | rejected request: authentication required request_id=70a1e8dd-ded2-4726-b27c-859ddfb43a10
+INFO:     172.19.0.3:35672 - "GET /api/v1/auth/me HTTP/1.1" 401 Unauthorized
+2026-11-27 14:27:51 | INFO     | src.api_timing | auth request completed method=GET route=/api/v1/auth/me status=401 outcome=denied duration_ms=29.2
+INFO:     127.0.0.1:46474 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47428 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47784 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39026 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34880 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40238 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41250 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60568 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52780 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47046 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46568 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57110 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42970 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57872 - "GET /api/v1/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52722 - "GET /api/v1/health HTTP/1.1" 200 OK

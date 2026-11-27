@@ -46,6 +46,29 @@ RUN chmod 0755 /app/docker-entrypoint.sh && \
     mkdir -p /app/data /app/.venv && \
     chown -R appuser:appuser /app
 
+# Native runtime libraries for the OpenCV wheel (CP6b-Activation-E).
+#
+# opencv-python 5.x is the GUI build: its extension module links libGL,
+# libglib-2.0 / libgthread-2.0 and libxcb at import time, and the slim base
+# image ships none of them, so `import cv2` failed with
+# "libxcb.so.1: cannot open shared object file" and every API route that
+# (transitively) imports the face/enrollment chain answered 500.
+#
+# The headless distribution was rejected: tools/integration_demo.py uses
+# cv2.namedWindow / cv2.imshow, which cv2-headless does not provide. The
+# distribution is therefore unchanged and only the four missing shared
+# libraries are installed (libglib-2.0-0t64 also provides libgthread-2.0).
+#
+# This is a dedicated layer after the dependency install so the expensive
+# venv layer stays cached. It adds no Python dependency and changes no
+# application source.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+      libgl1 \
+      libglib2.0-0t64 \
+      libxcb1 \
+    && rm -rf /var/lib/apt/lists/*
+
 USER appuser
 
 EXPOSE 8000
