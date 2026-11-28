@@ -80,8 +80,17 @@ from typing import TYPE_CHECKING, Callable, Protocol, Sequence
 
 import numpy as np
 
-from src.config import AppSettings
+from src.config import AppSettings, LivenessConfig
 from src.face_detection import FaceDetection, FaceDetector
+from src.liveness import (
+    LivenessObservation,
+    LivenessResult,
+    LivenessService,
+    LivenessStatus,
+    REASON_FACE_LOST,
+    REASON_MULTIPLE_FACES,
+    REASON_QUALITY_REJECTED,
+)
 from src.quality import (
     FaceQuality,
     FaceQualityAssessor,
@@ -92,6 +101,7 @@ from src.logging_setup import get_logger
 
 if TYPE_CHECKING:  # real heavyweights imported lazily inside functions
     from src.camera import CameraService
+    from src.face_recognition import RecognitionResult
 
 __all__ = [
     "IntegrationDemoError",
@@ -799,6 +809,7 @@ def run_live(
     max_frames: int | None = 300,
     monotonic: Callable[[], float] | None = None,
     wall_clock: Callable[[], datetime] | None = None,
+    liveness_config: LivenessConfig | None = None,
 ) -> int:
     """Run the opt-in, real-component live-camera pipeline loop.
 
@@ -840,6 +851,16 @@ def run_live(
             age computation (used when ``config.durable`` is set;
             default ``datetime.now(UTC)``). No journal is touched while
             it stays unset or ``config.durable`` is off.
+        liveness_config: Optional Phase 7 (P7.3) basic-liveness
+            configuration. ``None`` (the default) leaves the liveness stage
+            **out of the pipeline entirely**, so behaviour is byte-identical
+            to the pre-P7.3 loop. When supplied, attendance additionally
+            requires a consumed ``LIVE`` result from the *same* observation
+            window as the temporally verified identity, and any non-``LIVE``
+            outcome resets the temporal streak. There is deliberately no
+            built-in default configuration: no liveness threshold has an
+            empirically validated value yet (P7.2 §15), so enabling the stage
+            is an explicit, reviewed caller decision.
 
     Returns:
         The count of frames actually processed (useful to confirm
@@ -890,6 +911,13 @@ def run_live(
     # Recovery and journal load happen here so a durable failure can
     # stop the run before the camera or window is ever acquired.
     durable_service = None
+    #: The run's single attendance authority. Non-durable mode binds a fresh
+    #: engine below (once the temporal verifier exists); durable mode reuses the
+    #: engine constructed by the composition above and wrapped by
+    #: ``durable_service``. It must never be cleared here: an unbound engine makes
+    #: the frame branch treat every accepted frame as "blocked", silently
+    #: disabling the durable live path (AUD-02).
+    attendance = None
     wall = wall_clock if wall_clock is not None else (lambda: datetime.now(UTC))
     if config.durable:
         from src.attendance import AttendanceEngine
@@ -1011,7 +1039,20 @@ def run_live(
             from src.temporal_verification import TemporalVerifier
 
             verifier = TemporalVerifier()
-        attendance = None
+        # P7.3: opt-in liveness stage. Absent a caller-supplied, reviewed
+        # ``LivenessConfig`` the stage does not exist in this run at all (no
+        # service instance, no observations, no console lines), which keeps the
+        # disabled path byte-identical to the pre-P7.3 loop.
+        liveness = None
+        last_liveness_track: int | None = None
+        if liveness_config is not None:
+            liveness = LivenessService(
+                config=liveness_config, monotonic_clock=monotonic
+            )
+            print(
+                "[live-demo] liveness enabled: attendance requires a consumed "
+                "LIVE result from the same window as the VERIFIED identity."
+            )
         if verifier is not None and durable_service is None:
             from src.attendance import AttendanceEngine
 
@@ -1026,6 +1067,12 @@ def run_live(
                 print("[live-demo] camera read failed; stopping.")
                 break
             frames_processed += 1
+            # Timestamp the frame at read time (P7.2 §8.4): the detection /
+            # recognition period must never be attributed to the face.
+            frame_observed_at = monotonic()
+            # Per-frame by construction (AUD-03): a withheld or failed frame must
+            # never report, reuse or inherit an earlier frame's durable outcome.
+            durable_outcome = None
 
             detections = detector_owned.detect(frame)
             frame_policy = assessor.assess_frame_faces(detections)
@@ -1034,6 +1081,15 @@ def run_live(
                     frame_policy.value if frame_policy else "no faces"
                 )
                 print(f"[frame {frames_processed:4d}] detection: {status_text}")
+                if liveness is not None:
+                    last_liveness_track = _record_liveness_rejection(
+                        liveness,
+                        verifier,
+                        last_liveness_track,
+                        frame_observed_at,
+                        len(detections),
+                        frames_processed,
+                    )
             else:
                 detection = detections[0]
                 quality = assessor.assess_face(frame, detection)
@@ -1047,6 +1103,15 @@ def run_live(
                             ),
                         )
                     )
+                    if liveness is not None:
+                        last_liveness_track = _record_liveness_rejection(
+                            liveness,
+                            verifier,
+                            last_liveness_track,
+                            frame_observed_at,
+                            1,
+                            frames_processed,
+                        )
                 elif recognizer is None or verifier is None or attendance is None:
                     print(
                         f"[frame {frames_processed:4d}] quality OK; "
@@ -1058,6 +1123,30 @@ def run_live(
 
                     crop = _safe_crop(frame, quality.box)
                     recognition = recognizer.recognize(crop)
+
+                    # P7.3 interleaved liveness (P7.2 §6.2): the observation is
+                    # collected for the frame that was just recognised, so the
+                    # window's identity-consistency rule sees this frame's own
+                    # recognition outcome. Liveness never blocks recognition;
+                    # only the attendance gate below requires it.
+                    live_result = None
+                    if liveness is not None:
+                        live_result = liveness.observe(
+                            _liveness_observation(
+                                frame_observed_at,
+                                quality.box,
+                                detection,
+                                recognition,
+                            )
+                        )
+                        last_liveness_track = _apply_liveness_result(
+                            liveness,
+                            verifier,
+                            last_liveness_track,
+                            live_result,
+                            frames_processed,
+                        )
+
                     if recognition.status is RecognitionStatus.MATCHED:
                         verification = verifier.update(recognition)
                         from src.temporal_verification import (
@@ -1068,20 +1157,37 @@ def run_live(
                             verification.status
                             is TemporalVerificationStatus.VERIFIED
                         ):
-                            if durable_service is not None:
-                                durable_outcome = durable_service.process(
-                                    verification
+                            # P7.3 authorization gate: a temporally verified
+                            # identity is necessary but no longer sufficient
+                            # when liveness is enabled — a fresh, single-use
+                            # LIVE result from the SAME window is required, and
+                            # nothing at all reaches the attendance (or durable)
+                            # path otherwise.
+                            if liveness is not None and not (
+                                _liveness_allows_attendance(
+                                    liveness, live_result
                                 )
-                                decision = durable_outcome.decision
+                            ):
+                                print(
+                                    f"[frame {frames_processed:4d}] VERIFIED "
+                                    f"{verification.employee_id}: "
+                                    "attendance withheld (liveness)"
+                                )
                             else:
-                                decision = attendance.update(verification)
-                            print(
-                                f"[frame {frames_processed:4d}] VERIFIED "
-                                f"{verification.employee_id}: "
-                                f"{decision.status.value}"
-                            )
+                                if durable_service is not None:
+                                    durable_outcome = durable_service.process(
+                                        verification
+                                    )
+                                    decision = durable_outcome.decision
+                                else:
+                                    decision = attendance.update(verification)
+                                print(
+                                    f"[frame {frames_processed:4d}] VERIFIED "
+                                    f"{verification.employee_id}: "
+                                    f"{decision.status.value}"
+                                )
                             if (
-                                durable_service is not None
+                                durable_outcome is not None
                                 and durable_outcome.status
                                 is not DurableAttendanceStatus.NO_EVENT
                             ):
@@ -1232,6 +1338,145 @@ def _safe_crop(
     """Extract the measured quality box as a fresh non-negative crop."""
     x, y, w, h = box
     return frame[y : y + h, x : x + w].copy()
+
+
+# ---------------------------------------------------------------------------
+# P7.3 liveness composition helpers (pure wiring; no thresholds of their own)
+# ---------------------------------------------------------------------------
+
+
+def _liveness_observation(
+    observed_at: float,
+    box: tuple[int, int, int, int],
+    detection: FaceDetection,
+    recognition: "RecognitionResult | None",
+) -> LivenessObservation:
+    """Build one liveness observation from an accepted, recognised frame.
+
+    Carries **only** what P7.2 §12.2 permits across the boundary: the frame-read
+    timestamp, the quality-clamped box, the detector's landmark tuple and this
+    frame's recognition outcome (status + matched ID) for the identity-
+    consistency rule. No frame, crop, embedding, score or name is included.
+
+    Args:
+        observed_at: Monotonic instant captured when the frame was read.
+        box: The quality-gate box the pipeline actually measured.
+        detection: The accepted :class:`FaceDetection` (landmarks may be
+            ``None``; liveness owns that outcome, never invents points).
+        recognition: This frame's recognition result, or ``None`` when
+            recognition did not run (identity checks are then inert).
+    """
+    status = None
+    matched_id = None
+    if recognition is not None:
+        status = recognition.status.value
+        matched_id = recognition.employee_id
+    return LivenessObservation(
+        observed_at=observed_at,
+        box=box,
+        landmarks=detection.landmarks,
+        face_count=1,
+        quality_accepted=True,
+        recognition_matched_id=matched_id,
+        recognition_status=status,
+    )
+
+
+def _apply_liveness_result(
+    liveness: LivenessService,
+    verifier: object | None,
+    previous_track: int | None,
+    live_result: LivenessResult | None,
+    frame_index: int,
+) -> int | None:
+    """Report a liveness outcome and keep the temporal streak in step.
+
+    Two rules from P7.2 are applied here, and nowhere else:
+
+    * any terminal non-``LIVE`` outcome resets the temporal verifier, so an
+      accumulated streak can never survive an invalidated sequence (closing the
+      P7.2 finding F3 / defect D-1 for the liveness-enabled path only);
+    * a newly opened observation window resets it too, so no streak can span two
+      different windows (the membership rule, P7.2 §10.4).
+
+    Returns:
+        The track id to remember for the next frame.
+    """
+    if live_result is not None and (
+        live_result.status is not LivenessStatus.LIVE
+    ):
+        if verifier is not None:
+            verifier.reset()  # type: ignore[attr-defined]
+        # Counters and codes only: never geometry, never an employee ID.
+        print(
+            f"[frame {frame_index:4d}] liveness: "
+            f"{live_result.status.value} ({live_result.reason_code})"
+        )
+    if verifier is None:
+        return liveness.track_id
+    if previous_track is not None and liveness.track_id != previous_track:
+        verifier.reset()  # type: ignore[attr-defined]
+    return liveness.track_id
+
+
+def _record_liveness_rejection(
+    liveness: LivenessService,
+    verifier: object | None,
+    previous_track: int | None,
+    observed_at: float,
+    face_count: int,
+    frame_index: int,
+) -> int | None:
+    """Report an upstream-rejected frame to liveness and invalidate the window.
+
+    Used for the two rejection paths that own no usable face geometry: the
+    face-count policy (``face_count`` 0 or >1) and the quality gate
+    (``face_count`` 1). ``liveness.record_rejected_frame`` maps this onto the
+    observation contract, so no fabricated box or landmark can leak in.
+
+    Returns:
+        The track id to remember for the next frame.
+    """
+    if face_count == 1:
+        reason = REASON_QUALITY_REJECTED
+    elif face_count > 1:
+        reason = REASON_MULTIPLE_FACES
+    else:
+        reason = REASON_FACE_LOST
+    result = liveness.record_rejected_frame(
+        observed_at, face_count=face_count, reason=reason
+    )
+    return _apply_liveness_result(
+        liveness, verifier, previous_track, result, frame_index
+    )
+
+
+def _liveness_allows_attendance(
+    liveness: LivenessService,
+    live_result: LivenessResult | None,
+) -> bool:
+    """Whether a ``LIVE`` result may authorize one attendance decision.
+
+    The gate is an ``and`` of three independent conditions, and its default is
+    closed:
+
+    1. the result exists and its status is exactly ``LIVE``;
+    2. the result belongs to the window the service is currently reporting
+       (``track_id`` match), so a stale result from an earlier window can never
+       authorize a later face;
+    3. :meth:`LivenessService.consume_live` succeeds — which itself requires the
+       service to still be ``LIVE``, inside ``live_ttl_s``, and never consumed
+       before.
+
+    Any exception inside the gate propagates to the caller's failure handling
+    (the live loop logs and shuts down; no attendance call happens), never a
+    silent pass.
+    """
+    if live_result is None or live_result.status is not LivenessStatus.LIVE:
+        return False
+    if live_result.track_id != liveness.track_id:
+        return False
+    return liveness.consume_live()
 
 
 def _format_quality_rejection(

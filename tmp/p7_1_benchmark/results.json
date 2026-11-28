@@ -1,0 +1,343 @@
+{
+  "checkpoint": "P7.1",
+  "started_at": "2026-11-28T13:56:09",
+  "environment": {
+    "os": "Windows-10-10.0.19045-SP0",
+    "machine": "AMD64",
+    "python": "3.14.7",
+    "opencv": "5.0.0",
+    "numpy": "2.5.3",
+    "cpu_model": "Intel(R) Core(TM) i5-6300U CPU @ 2.40GHz",
+    "logical_cpus": 4,
+    "total_ram_gib": 7.88,
+    "opencv_threads": 4,
+    "gpu_used": false,
+    "camera_used": false,
+    "frame_source": "in-memory synthetic frames (no face content)",
+    "frame_size": "1280x720",
+    "yunet_model_present": true,
+    "yunet_model_bytes": 232589,
+    "sface_model_present": true,
+    "sface_model_bytes": 38696353
+  },
+  "detection": {
+    "model_load_ms": 725.893,
+    "detections_big_frame": 0,
+    "detections_small_frame": 0,
+    "big_frame": {
+      "count": 20,
+      "mean_ms": 151.4049,
+      "p50_ms": 140.7558,
+      "p95_ms": 175.9942,
+      "min_ms": 132.1379,
+      "max_ms": 267.8115,
+      "stdev_ms": 30.0819,
+      "label": "detect() 1280x720",
+      "iterations": 20,
+      "warmup": 3
+    },
+    "small_frame": {
+      "count": 20,
+      "mean_ms": 42.0439,
+      "p50_ms": 41.673,
+      "p95_ms": 51.0013,
+      "min_ms": 34.9111,
+      "max_ms": 57.7118,
+      "stdev_ms": 5.4268,
+      "label": "detect() 640x360",
+      "iterations": 20,
+      "warmup": 3
+    }
+  },
+  "quality": {
+    "assess_face_240px": {
+      "count": 100,
+      "mean_ms": 1.2411,
+      "p50_ms": 0.8756,
+      "p95_ms": 3.241,
+      "min_ms": 0.525,
+      "max_ms": 4.408,
+      "stdev_ms": 0.8754,
+      "label": "assess_face() 240x240",
+      "iterations": 100,
+      "warmup": 3
+    },
+    "assess_face_400px": {
+      "count": 100,
+      "mean_ms": 5.1508,
+      "p50_ms": 4.4891,
+      "p95_ms": 8.5245,
+      "min_ms": 2.7159,
+      "max_ms": 9.895,
+      "stdev_ms": 1.8408,
+      "label": "assess_face() 400x400",
+      "iterations": 100,
+      "warmup": 3
+    },
+    "frame_policy": {
+      "count": 100,
+      "mean_ms": 0.0018,
+      "p50_ms": 0.0018,
+      "p95_ms": 0.002,
+      "min_ms": 0.0016,
+      "max_ms": 0.0023,
+      "stdev_ms": 0.0001,
+      "label": "assess_frame_faces() 1 detection",
+      "iterations": 100,
+      "warmup": 3
+    },
+    "gray_conversion_only": {
+      "count": 100,
+      "mean_ms": 0.0401,
+      "p50_ms": 0.0376,
+      "p95_ms": 0.052,
+      "min_ms": 0.037,
+      "max_ms": 0.1212,
+      "stdev_ms": 0.0099,
+      "label": "cvtColor(BGR2GRAY) on 240x240 crop",
+      "iterations": 100,
+      "warmup": 3
+    },
+    "laplacian_var_only": {
+      "count": 100,
+      "mean_ms": 0.7132,
+      "p50_ms": 0.4193,
+      "p95_ms": 2.3273,
+      "min_ms": 0.3686,
+      "max_ms": 3.4808,
+      "stdev_ms": 0.6556,
+      "label": "Laplacian().var() on 240x240 gray",
+      "iterations": 100,
+      "warmup": 3
+    },
+    "mean_only": {
+      "count": 100,
+      "mean_ms": 0.1686,
+      "p50_ms": 0.1101,
+      "p95_ms": 0.3472,
+      "min_ms": 0.1063,
+      "max_ms": 1.7501,
+      "stdev_ms": 0.1811,
+      "label": "gray.mean() on 240x240",
+      "iterations": 100,
+      "warmup": 3
+    },
+    "large_crop_assess_note": "400x400 included to show size sensitivity",
+    "measured_metrics_240": {
+      "sharpness": 21617.915,
+      "brightness": 114.374
+    }
+  },
+  "crop": {
+    "safe_crop_240px": {
+      "count": 200,
+      "mean_ms": 0.0127,
+      "p50_ms": 0.0125,
+      "p95_ms": 0.0129,
+      "min_ms": 0.0123,
+      "max_ms": 0.0226,
+      "stdev_ms": 0.0009,
+      "label": "_safe_crop() 240x240",
+      "iterations": 200,
+      "warmup": 3
+    },
+    "safe_crop_400px": {
+      "count": 200,
+      "mean_ms": 0.0726,
+      "p50_ms": 0.0325,
+      "p95_ms": 0.2463,
+      "min_ms": 0.0304,
+      "max_ms": 2.4289,
+      "stdev_ms": 0.1869,
+      "label": "_safe_crop() 400x400",
+      "iterations": 200,
+      "warmup": 3
+    }
+  },
+  "embedding": {
+    "model_load_ms": 741.716,
+    "dimension": 128,
+    "norm": 4.886928,
+    "crop_240px": {
+      "count": 50,
+      "mean_ms": 42.6955,
+      "p50_ms": 40.6109,
+      "p95_ms": 53.4924,
+      "min_ms": 35.8296,
+      "max_ms": 79.1281,
+      "stdev_ms": 7.7948,
+      "label": "embed() 240x240 crop",
+      "iterations": 50,
+      "warmup": 3
+    },
+    "crop_112px": {
+      "count": 50,
+      "mean_ms": 41.0449,
+      "p50_ms": 38.2894,
+      "p95_ms": 54.9226,
+      "min_ms": 34.1588,
+      "max_ms": 66.2452,
+      "stdev_ms": 6.9056,
+      "label": "embed() 112x112 crop",
+      "iterations": 50,
+      "warmup": 3
+    }
+  },
+  "storage": {
+    "N=1": {
+      "list_ids_ms": 2.3064,
+      "save_ms_mean": 705.5789,
+      "load_one_ms": 1.6608,
+      "files_opened_per_load": 2,
+      "record_bytes": 784
+    },
+    "N=10": {
+      "list_ids_ms": 16.3567,
+      "save_ms_mean": 164.4571,
+      "load_one_ms": 2.4337,
+      "files_opened_per_load": 2,
+      "record_bytes": 784
+    },
+    "N=100": {
+      "list_ids_ms": 80.6673,
+      "save_ms_mean": 174.1924,
+      "load_one_ms": 1.904,
+      "files_opened_per_load": 2,
+      "record_bytes": 784
+    }
+  },
+  "recognition": {
+    "dataset": {
+      "N=1": {
+        "count": 200,
+        "mean_ms": 0.0032,
+        "p50_ms": 0.0019,
+        "p95_ms": 0.0078,
+        "min_ms": 0.0016,
+        "max_ms": 0.0654,
+        "stdev_ms": 0.0049,
+        "label": "cosine-only N=1",
+        "iterations": 200,
+        "warmup": 3
+      },
+      "N=10": {
+        "count": 200,
+        "mean_ms": 0.0054,
+        "p50_ms": 0.0041,
+        "p95_ms": 0.0117,
+        "min_ms": 0.0033,
+        "max_ms": 0.0905,
+        "stdev_ms": 0.0065,
+        "label": "cosine-only N=10",
+        "iterations": 200,
+        "warmup": 3
+      },
+      "N=100": {
+        "count": 200,
+        "mean_ms": 0.0076,
+        "p50_ms": 0.0067,
+        "p95_ms": 0.0107,
+        "min_ms": 0.0054,
+        "max_ms": 0.0848,
+        "stdev_ms": 0.0058,
+        "label": "cosine-only N=100",
+        "iterations": 200,
+        "warmup": 3
+      }
+    },
+    "scaling": {
+      "N=1": {
+        "count": 30,
+        "mean_ms": 44.1783,
+        "p50_ms": 41.0165,
+        "p95_ms": 57.7036,
+        "min_ms": 36.4968,
+        "max_ms": 66.568,
+        "stdev_ms": 7.4834,
+        "label": "recognize() N=1",
+        "iterations": 30,
+        "warmup": 3,
+        "files_opened_per_call": 4
+      },
+      "N=10": {
+        "count": 30,
+        "mean_ms": 77.1396,
+        "p50_ms": 68.5225,
+        "p95_ms": 85.6172,
+        "min_ms": 62.3803,
+        "max_ms": 232.9416,
+        "stdev_ms": 30.1912,
+        "label": "recognize() N=10",
+        "iterations": 30,
+        "warmup": 3,
+        "files_opened_per_call": 40
+      },
+      "N=100": {
+        "count": 30,
+        "mean_ms": 375.3093,
+        "p50_ms": 358.1575,
+        "p95_ms": 473.5414,
+        "min_ms": 333.2289,
+        "max_ms": 473.6355,
+        "stdev_ms": 42.5696,
+        "label": "recognize() N=100",
+        "iterations": 30,
+        "warmup": 3,
+        "files_opened_per_call": 400
+      }
+    },
+    "note": "recognize() re-embeds the query crop on every call; the embedding stage cost above is therefore included in every recognize() measurement."
+  },
+  "temporal": {
+    "update_10k_matched_ms": 47.512,
+    "update_1_matched_us": 67.4,
+    "update_1_unknown_us": 51.8,
+    "frames_to_verified": 3,
+    "window_frames_config": 0,
+    "fps_dependency_note": "frames_to_verified is a frame count; wall-clock time to verification depends on camera frame rate, which this benchmark does not measure."
+  },
+  "end_to_end": {
+    "frames_per_pass": 40,
+    "passes": 5,
+    "pass": {
+      "count": 5,
+      "mean_ms": 1895.3392,
+      "p50_ms": 1904.2261,
+      "p95_ms": 1994.0621,
+      "min_ms": 1794.8229,
+      "max_ms": 1994.0621,
+      "stdev_ms": 86.2478,
+      "cpu_ms_mean": 4215.625,
+      "cpu_utilization_pct": 222.42
+    },
+    "per_frame_p50_ms": 47.6057,
+    "per_frame_p95_ms": 49.8516,
+    "throughput_fps_p50": 21.01,
+    "included_stages": [
+      "quality assessment",
+      "crop extraction",
+      "embedding (inside recognize)",
+      "recognition (candidate load + cosine)",
+      "temporal verification",
+      "attendance decision (in-memory)"
+    ],
+    "excluded_stages": [
+      "camera acquisition",
+      "face detection (measured separately)",
+      "attendance journal write / fsync",
+      "database / API",
+      "model loading / process startup"
+    ],
+    "in_memory_engine_only": "AttendanceEngine is instantiated inside this benchmark; no journal, database or API call is performed and the instance is discarded at exit",
+    "decision_counts": {
+      "verified": 0,
+      "decisions": 200,
+      "events": 1
+    },
+    "memory_working_set_before_mib": null,
+    "memory_working_set_after_mib": null,
+    "memory_peak_mib": null
+  },
+  "finished_at": "2026-11-28T13:57:21",
+  "temp_data_root_removed": true
+}

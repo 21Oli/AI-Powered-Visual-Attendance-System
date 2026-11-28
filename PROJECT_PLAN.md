@@ -81,10 +81,16 @@ PHASE 5 → Security / RBAC / audit            ✅ complete — owner-accepted
                                              Tier-2 concurrency BLOCKED)
 PHASE 6 → Docker / deployment                ✅ COMPLETE — ACCEPTED WITH
                                              FINDINGS (2026-11-27)
-PHASE 7 → Advanced liveness + optimization   ◻ UNLOCKED — NOT STARTED
+PHASE 7 → Advanced liveness + optimization   ◐ IN PROGRESS — P7.1 + P7.2
+                                             accepted with findings; P7.3
+                                             implemented, AWAITING REVIEW
+                                             (uncalibrated, stage off by
+                                             default); no optimization
 ```
 
-**Current position: post-Phase-6 / pre-Phase-7.**
+**Current position: Phase 7 in progress. The liveness stage exists in code and is
+tested, but it is disabled by default because no liveness threshold has a
+validated value, and no optimization exists.**
 
 Phase 6 acceptance covers deployment scope only. It does not mean the application
 is complete or production-ready. The accepted Phase 6 findings — two residual
@@ -97,22 +103,71 @@ this roadmap update.
 
 ### Phase 7 — Advanced Liveness + Optimization
 
-**Status: UNLOCKED — NOT STARTED**
+**Status: IN PROGRESS — the basic liveness component is implemented (P7.3),
+source-audited and remediated (P7.3-R1), uncalibrated and disabled by default; no
+optimization exists.**
 
-The original roadmap defines Phase 7 only by name. No detailed Phase 7 scope,
-architecture, acceptance criteria or task list is established here, and no Phase 7
-implementation is authorized. Phase 7 is unlocked. Detailed Phase 7 scope,
-architecture, acceptance criteria, and implementation plan will be established in
-a separate Phase 7 preflight and planning checkpoint before any code changes.
+The pre-Phase-7 planning checkpoint is **complete**: the current pipeline, the
+absent liveness capability, the optimization candidates and a proposed
+six-subphase plan are recorded in
+[docs/PHASE7_ADVANCED_LIVENESS_OPTIMIZATION_PLAN.md](docs/PHASE7_ADVANCED_LIVENESS_OPTIMIZATION_PLAN.md).
+That document is a **proposal**; it authorizes nothing.
 
-Intended checkpoint sequence:
+Completed so far, both reviewable and neither changing runtime behaviour:
+
+- **P7.1 — CV baseline measurement: COMPLETE — ACCEPTED WITH FINDINGS.**
+  [docs/PHASE7_1_CV_BASELINE_REPORT.md](docs/PHASE7_1_CV_BASELINE_REPORT.md);
+  harness `tools/benchmark_cv_pipeline.py`. Measured p50: YuNet detection 141 ms
+  at 1280×720 (35–42 ms at 640×360), SFace embedding 41 ms, `recognize()` 42 / 69 /
+  361 ms at N = 1 / 10 / 100, quality 0.6–0.9 ms, end-to-end 48–51 ms per frame
+  excluding detection (~20 fps at N = 1). Accuracy was **not** measured.
+- **P7.2 — Liveness architecture and decision contract: COMPLETE — AWAITING
+  OWNER REVIEW.**
+  [docs/PHASE7_2_LIVENESS_ARCHITECTURE.md](docs/PHASE7_2_LIVENESS_ARCHITECTURE.md):
+  verified pipeline map, threat model, A1–A5 evaluation, recommended interleaved
+  ordering, three-outcome `LIVE`/`SPOOF`/`UNKNOWN` fail-closed contract, fps-
+  independent temporal window, state machine, identity binding, reset rules,
+  integration API, privacy/security requirements, performance budget, threshold
+  table (all values TBD), attack coverage matrix and test strategy. Design only.
+- **P7.3 — Basic liveness implementation: COMPLETE — AWAITING INDEPENDENT
+  REVIEW.**
+  [docs/PHASE7_3_LIVENESS_IMPLEMENTATION_REPORT.md](docs/PHASE7_3_LIVENESS_IMPLEMENTATION_REPORT.md):
+  `src/liveness.py` (three outcomes, fps-independent window, geometric identity
+  and track binding, single-use `LIVE`, fail-closed resets, 19 reason codes),
+  `LivenessConfig` with **no defaults**, opt-in pipeline wiring, 83 new tests.
+  Every threshold remains `TBD` (P7.2 §15), so the stage runs only when a caller
+  supplies a reviewed configuration; the pipeline default is off.
+- **P7.3-R1 — Source-audit remediation: COMPLETE — ACCEPTED WITH FINDINGS.**
+  [docs/PHASE7_3_R1_AUDIT_REMEDIATION_REPORT.md](docs/PHASE7_3_R1_AUDIT_REMEDIATION_REPORT.md):
+  repairs the two MEDIUM audit findings (durable live-mode initialization;
+  per-frame durable outcome) and adds real-`run_live` wiring tests plus temporal
+  boundary tests. No threshold, schema, storage format or attendance policy
+  changed; the stage remains disabled by default.
+
+No optimization (O1–O7 — caching, detection-resolution reduction, frame
+sampling, threading) has been implemented or authorized.
+
+No Phase 7 implementation, test, source change or optimization has been
+performed. Implementation (P7.3) requires the owner's explicit review of the P7.2
+architecture and a separate authorization.
+
+Checkpoint sequence, current position marked:
 
 ```text
-Phase 7 Preflight → Architecture/Scope Review → Implementation Plan
-→ Explicit Authorization → Implementation
+Phase 7 Preflight → Architecture/Scope Review → Implementation Plan   ✅ complete
+→ P7.1 Baseline Measurement                                           ✅ complete
+→ P7.2 Liveness Architecture (design only)                          ✅ complete
+→ P7.2 Review & Acceptance                                          ✅ accepted
+→ P7.3 Liveness Implementation                                      ✅ complete
+→ P7.3 Source Audit (read-only)                        ✅ pass with findings
+→ P7.3-R1 Audit Remediation                                        ✅ complete
+→ P7.3 Sign-off + P7.2a Threshold Calibration Design                  ◻ next
+→ P7.4–P7.6 Validation, Optimization, Integration                     ◻ not authorized
 ```
 
-Do not begin Phase 7 without that authorization.
+Do not begin P7.4 validation, and do not begin any optimization (O1–O7),
+without explicit authorization. Liveness must not be enabled with invented
+thresholds.
 
 ## Intended repository structure
 

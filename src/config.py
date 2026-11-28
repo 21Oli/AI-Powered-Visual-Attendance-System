@@ -52,6 +52,7 @@ __all__ = [
     "EnrollmentConfig",
     "RecognitionConfig",
     "TemporalVerificationConfig",
+    "LivenessConfig",
     "UnknownFaceConfig",
     "AttendanceConfig",
     "PaginationConfig",
@@ -493,6 +494,179 @@ RECOGNITION: Final[RecognitionConfig] = RecognitionConfig()
 TEMPORAL_VERIFICATION: Final[TemporalVerificationConfig] = (
     TemporalVerificationConfig()
 )
+
+# ---------------------------------------------------------------------------
+# Liveness constants (P7.3 — no calibrated values exist yet)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LivenessConfig:
+    """Constants for the Phase 7 basic-liveness (presentation-attack) stage.
+
+    **Deliberately no defaults, and no project-wide instance.** The accepted
+    P7.2 architecture (``docs/PHASE7_2_LIVENESS_ARCHITECTURE.md`` §15) left
+    every one of these values ``TBD — REQUIRES EMPIRICAL VALIDATION``. A default
+    here would present an unvalidated guess as an engineering decision, and
+    ``src.config`` therefore exports **no** ``LIVENESS`` constant at all: a
+    caller must supply an explicitly reviewed configuration (P7.2a calibration),
+    and the pipeline runs with the liveness stage *disabled* until one exists.
+
+    Units are documented per field. No value is a pixel distance: motion and
+    continuity are expressed as fractions of the current face height so that
+    distance, face size and resolution changes do not silently alter behaviour.
+    """
+
+    #: Minimum number of valid observations inside one window before any
+    #: ``LIVE``/``SPOOF`` decision may be made. Must be >= 2 (one observation
+    #: cannot exhibit variation).
+    min_observations: int
+    #: Hard cap on retained observations in one window (bounded memory only;
+    #: never unbounded history).
+    max_observations: int
+    #: Minimum temporal span (seconds) the window must reach before a decision:
+    #: this is what prevents N frames captured almost instantaneously from
+    #: satisfying the window.
+    min_window_s: float
+    #: Hard window duration (seconds). Exceeding it without meeting the minima
+    #: yields ``UNKNOWN``; it is what prevents arbitrarily slow observations
+    #: from extending a window indefinitely.
+    max_window_s: float
+    #: Observations closer together than this are dropped entirely (no evidence
+    #: and no timing credit) so a burst cannot inflate the observation count.
+    min_observation_interval_s: float
+    #: Maximum gap (seconds) between two *accepted* observations; a longer gap
+    #: breaks sequence continuity (dropped frames, camera stall).
+    max_frame_gap_s: float
+    #: Minimum effective observation rate ``(count - 1) / span`` required at
+    #: decision time; guards against sparse sequences that technically span the
+    #: window while providing no temporal evidence.
+    min_observation_rate_hz: float
+    #: Staticness floor (fraction of face height): a complete window whose
+    #: maximum normalized displacement stays **below** this is the single
+    #: accepted ``SPOOF`` condition (a rigid, motionless presentation).
+    static_ratio_floor: float
+    #: Excessive-motion ceiling (fraction of face height): above this the
+    #: sequence is ``UNKNOWN`` (capture failure), never ``SPOOF``.
+    max_motion_ratio: float
+    #: Track-continuity bound: maximum face-centroid displacement per accepted
+    #: observation, as a fraction of face height.
+    track_centroid_ratio: float
+    #: Track-continuity bound: minimum bounding-box IoU between consecutive
+    #: accepted observations (0..1).
+    track_iou_floor: float
+    #: Track-continuity bound: maximum change in inter-ocular distance per
+    #: accepted observation, as a fraction of face height.
+    track_scale_drift: float
+    #: Single-frame structural plausibility slack: landmarks must lie within the
+    #: bounding box expanded by this fraction of the box's own width/height.
+    landmark_box_slack: float
+    #: Lifetime (seconds) of a ``LIVE`` result: it is single-use and expires, so
+    #: a stale positive result can never authorize a later attendance decision.
+    live_ttl_s: float
+    #: Lifetime (seconds) of an un-consumed terminal ``SPOOF``/``UNKNOWN`` result
+    #: before the service returns to ``IDLE`` (safety net against stale answers).
+    terminal_ttl_s: float
+
+    def __post_init__(self) -> None:
+        for name in ("min_observations", "max_observations"):
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValueError(
+                    f"{name} must be a plain int (bool and float rejected), "
+                    f"got {type(value).__name__}"
+                )
+        if self.min_observations < 2:
+            raise ValueError(
+                "min_observations must be >= 2 (a single observation cannot "
+                f"evidence variation), got {self.min_observations}"
+            )
+        if self.max_observations < self.min_observations:
+            raise ValueError(
+                "max_observations must be >= min_observations, got "
+                f"{self.max_observations} < {self.min_observations}"
+            )
+
+        float_fields = (
+            "min_window_s",
+            "max_window_s",
+            "min_observation_interval_s",
+            "max_frame_gap_s",
+            "min_observation_rate_hz",
+            "static_ratio_floor",
+            "max_motion_ratio",
+            "track_centroid_ratio",
+            "track_iou_floor",
+            "track_scale_drift",
+            "landmark_box_slack",
+            "live_ttl_s",
+            "terminal_ttl_s",
+        )
+        for name in float_fields:
+            value = getattr(self, name)
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                raise ValueError(
+                    f"{name} must be a real number, got "
+                    f"{type(value).__name__}"
+                )
+            if not math.isfinite(value):
+                raise ValueError(f"{name} must be finite, got {value!r}")
+
+        strictly_positive = (
+            "min_window_s",
+            "max_window_s",
+            "max_frame_gap_s",
+            "min_observation_rate_hz",
+            "live_ttl_s",
+            "terminal_ttl_s",
+        )
+        for name in strictly_positive:
+            if getattr(self, name) <= 0:
+                raise ValueError(
+                    f"{name} must be > 0, got {getattr(self, name)}"
+                )
+        non_negative = (
+            "min_observation_interval_s",
+            "static_ratio_floor",
+            "max_motion_ratio",
+            "track_centroid_ratio",
+            "track_scale_drift",
+            "landmark_box_slack",
+        )
+        for name in non_negative:
+            if getattr(self, name) < 0:
+                raise ValueError(
+                    f"{name} must be >= 0, got {getattr(self, name)}"
+                )
+        if not 0.0 <= self.track_iou_floor <= 1.0:
+            raise ValueError(
+                "track_iou_floor must be in [0, 1], got "
+                f"{self.track_iou_floor}"
+            )
+        if self.min_window_s > self.max_window_s:
+            raise ValueError(
+                "min_window_s must be <= max_window_s, got "
+                f"{self.min_window_s} > {self.max_window_s}"
+            )
+        if self.max_frame_gap_s > self.max_window_s:
+            raise ValueError(
+                "max_frame_gap_s must be <= max_window_s, got "
+                f"{self.max_frame_gap_s} > {self.max_window_s}"
+            )
+        if self.min_observation_interval_s >= self.min_window_s:
+            raise ValueError(
+                "min_observation_interval_s must be < min_window_s (otherwise "
+                f"the window can never fill), got "
+                f"{self.min_observation_interval_s} >= {self.min_window_s}"
+            )
+        if self.static_ratio_floor > self.max_motion_ratio:
+            raise ValueError(
+                "static_ratio_floor must be <= max_motion_ratio (otherwise no "
+                "sequence could ever be LIVE), got "
+                f"{self.static_ratio_floor} > {self.max_motion_ratio}"
+            )
+
+
 # ---------------------------------------------------------------------------
 # Attendance-event constants (configuration only — Step 13 implements it)
 # ---------------------------------------------------------------------------

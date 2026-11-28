@@ -15,7 +15,7 @@ Updated after every verified step — never ahead of implementation.
 | 4 | Web dashboard | Complete — Phase 4 acceptance recorded at Step 50 (P4.9) |
 | 5 | Security / RBAC / audit | Complete — owner-accepted 2026-11-20 with disclosed limitations; real-PostgreSQL Tier-2 concurrency **BLOCKED** |
 | 6 | Docker / deployment | **COMPLETE — ACCEPTED WITH FINDINGS (2026-11-27)** |
-| 7 | Advanced Liveness + Optimization | **UNLOCKED — NOT STARTED** |
+| 7 | Advanced Liveness + Optimization | **IN PROGRESS — P7.1/P7.2/P7.3 accepted with findings (liveness implemented, uncalibrated and disabled by default); P7.3-R1 audit remediation complete; P7.4 and optimization not started** |
 
 Phase 6 acceptance covers deployment scope only. The application is **not complete
 and not production-ready**.
@@ -116,17 +116,137 @@ Tier-2 concurrency verification (still **BLOCKED**).
 
 **Phase 7 — Advanced Liveness + Optimization**
 
-**Status: UNLOCKED — NOT STARTED**
+**Status: UNLOCKED — PLANNING ONLY — NOT STARTED**
 
-No Phase 7 implementation, tests, source changes or optimization work is
-authorized. The original roadmap defines Phase 7 only by name, so:
+No Phase 7 implementation, tests, source changes or optimization work has been
+performed or authorized. The pre-Phase-7 planning checkpoint (architecture review
+and implementation planning) is **complete** and recorded in
+[docs/PHASE7_ADVANCED_LIVENESS_OPTIMIZATION_PLAN.md](docs/PHASE7_ADVANCED_LIVENESS_OPTIMIZATION_PLAN.md):
+verified pipeline map, absence of any liveness capability, liveness approach
+evaluation (heuristic landmark/motion gate proposed as primary; learned ONNX
+classifier deferred pending licence/provenance/dataset verification),
+optimization candidates with a baseline-first rule, and proposed subphases
+P7.1–P7.6.
 
-> Phase 7 is unlocked. Detailed Phase 7 scope, architecture, acceptance criteria,
-> and implementation plan will be established in a separate Phase 7 preflight and
-> planning checkpoint before any code changes.
+That plan is a **proposal awaiting owner review**, not an authorization. Key
+preflight findings: recognition re-reads and re-validates every enrolled
+employee's manifest and embedding on every call (no cache), the live loop has no
+performance instrumentation or frame sampling, temporal verification windows are
+frame-count based (fps-dependent), and no model artifacts exist in the deployment
+so no recognition or liveness behaviour is currently exercisable.
 
-Next checkpoint sequence: **Phase 7 Preflight → Architecture/Scope Review →
-Implementation Plan → Explicit Authorization → Implementation.**
+**P7.1 — Baseline Measurement & Benchmarking: COMPLETE (measurement only).**
+Report: [docs/PHASE7_1_CV_BASELINE_REPORT.md](docs/PHASE7_1_CV_BASELINE_REPORT.md);
+harness: `tools/benchmark_cv_pipeline.py` (isolated, opt-in, no camera, no
+biometric data, temp data root). Measured p50 on the reference machine (Intel
+i5-6300U, OpenCV 5.0.0, CPU only, synthetic face-free frames): YuNet detection
+**141 ms** at 1280×720 (35–42 ms at 640×360), SFace embedding **41 ms**,
+`recognize()` **42 / 69 / 361 ms** at N = 1 / 10 / 100 with **4 file opens per
+candidate** and cosine comparison at ≈0.08 % of per-candidate cost, quality
+0.6–0.9 ms and crop 0.01 ms, end-to-end per frame (detection excluded) 48–51 ms
+≈20 fps at N=1. Confirmed priorities: **O1 embedding/eligibility cache** and
+**O6 detection resolution** (both need measurement-backed adoption; O6 also needs
+labelled face data). No optimization and no liveness code was implemented.
+
+**P7.2 — Liveness Architecture & Decision Contract: COMPLETE (design only).**
+Report: [docs/PHASE7_2_LIVENESS_ARCHITECTURE.md](docs/PHASE7_2_LIVENESS_ARCHITECTURE.md).
+Read-only source review plus architecture, with **no** `src/`, `tests/`, config,
+Docker, `.env`, database or camera change. Verified again from source: no liveness
+capability exists (every `liveness` hit is the `/health` process probe or a
+docstring excluding spoof detection); frames carry no timestamps; landmarks are
+optional, integer-quantized, 5-point, sometimes outside the box; `TemporalVerifier`
+is frame-count based and its `reset()` has **zero call sites in `src/`**, so a
+streak currently survives face disappearance and a >1-face frame; the live loop is
+strictly sequential and single-threaded.
+
+Design decisions recorded (all awaiting owner review):
+
+1. **A1 narrowed** — single-frame work is limited to structural/geometric
+   plausibility from data the pipeline already produces; moiré/spectral/texture
+   heuristics from the plan's A1 are **excluded** as unvalidatable here.
+2. **A2 remains the primary signal** — variation of the existing 5 integer
+   landmarks plus the box, normalized by face height, over a bounded window.
+3. **Interleaved ordering** replaces the plan's "liveness before recognition":
+   observe and recognize on the same accepted frame, authorize only on
+   `LIVE ∧ VERIFIED`, with a membership rule requiring the temporal streak to lie
+   inside the same live window. Faster than sequential and better bound.
+4. **Three outcomes, fail-closed** — `LIVE` / `SPOOF` / `UNKNOWN`; only `LIVE`
+   passes the gate, `LIVE` is single-use and TTL-bounded, and **exactly one**
+   condition may ever yield `SPOOF` (a complete window with variation below the
+   static floor). Excessive motion, low fps, blur, occlusion, missing landmarks
+   and camera stalls are `UNKNOWN`, never `SPOOF`.
+5. **FPS independence** — the window is expressed in seconds with a minimum span,
+   observation count, observation rate and maximum gap on an injected monotonic
+   clock; no frame count is ever used as a duration.
+6. **Identity binding is geometric** (landmark-shape continuity + box IoU +
+   normalized centroid displacement), never recognition identity; identity change
+   inside a window invalidates it, and the orchestration resets the verifier.
+7. **No new model, dependency, artifact or network** — the stage is O(1)
+   arithmetic on data the detector already emits, so it adds **zero** detector
+   calls and zero inference. Proposed budget `PROPOSED — NOT YET MEASURED`.
+8. **Every threshold is TBD** (`REQUIRES EMPIRICAL VALIDATION`); the attack
+   coverage matrix states plainly that replayed video, moved photos and 3-D masks
+   are **not reliably detectable**, so the feature is a deterrent against casual
+   still images and must never be described as spoof-resistant. A genuine
+   motionless user can be falsely rejected (`SPOOF`); the false-reject rate is
+   unmeasured.
+
+Known limitations recorded, not repaired: the `TemporalVerifier` streak can survive
+face disappearance on the current (non-liveness) path; the verifier's window is
+frame-count based; no liveness behaviour has been exercised at all because the
+deployment has no model artifacts.
+
+**P7.3 — Liveness Implementation: COMPLETE — AWAITING INDEPENDENT REVIEW
+(uncalibrated; stage disabled by default).** Report:
+[docs/PHASE7_3_LIVENESS_IMPLEMENTATION_REPORT.md](docs/PHASE7_3_LIVENESS_IMPLEMENTATION_REPORT.md).
+Implemented: `src/liveness.py` (`LivenessService`, `LivenessObservation`,
+`LivenessResult`, `LivenessStatus`, `LivenessState`, 19 stable reason codes),
+`LivenessConfig` in `src/config.py`, opt-in wiring plus four composition helpers
+in `src/integration_demo.py`, and 83 new tests. `LIVE` is single-use,
+TTL-bounded and window-bound; only `LIVE` passes the gate, `SPOOF`/`UNKNOWN`/
+exceptions fail closed; `SPOOF` has exactly one condition (a rigidly motionless
+complete window) and capture failures are always `UNKNOWN`; the window is
+milliseconds-free and frame-rate independent (seconds + fractions of face
+height, injected monotonic clock). The temporal verifier is reset on every
+non-`LIVE` outcome and on every new window, which closes P7.2 defect D-1 for the
+liveness path only — the disabled path is unchanged, deliberately.
+
+**Blocker recorded, not invented around:** every `LivenessConfig` field remains
+`TBD — REQUIRES EMPIRICAL VALIDATION` (P7.2 §15), so the dataclass has **no
+defaults** and `src.config` exports **no** `LIVENESS` instance. The pipeline
+stage is therefore absent unless a caller supplies a reviewed configuration
+(`run_live(liveness_config=...)`); enabling it without calibration would be
+inventing thresholds. Calibration (P7.2a) is the prerequisite for enablement,
+and P7.4 validation is the prerequisite for any effectiveness claim.
+
+Eight P7.2 findings are dispositioned in the report §11: one addressed in code
+(D-1 reset), two addressed in mechanism (landmark absence, motionless-user
+recovery), one documentation-only (stale README), two documented limitations
+that no code can fix (replay/moved/3-D attacks; landmark ordering assumption),
+and two deferred to measurement (staticness distribution; threshold
+satisfiability at ~5 fps).
+
+**P7.3-R1 — Source-audit remediation: COMPLETE (2026-11-28).** The independent
+source audit ([docs/PHASE7_3_SOURCE_AUDIT_REPORT.md](docs/PHASE7_3_SOURCE_AUDIT_REPORT.md))
+returned `SOURCE AUDIT PASS WITH FINDINGS`. This checkpoint repaired its two
+MEDIUM findings and closed the two verification gaps under a limited,
+Git-read-only authorization. Report:
+[docs/PHASE7_3_R1_AUDIT_REMEDIATION_REPORT.md](docs/PHASE7_3_R1_AUDIT_REMEDIATION_REPORT.md).
+Durable live mode regains its attendance authority (a stray `attendance = None`
+made every accepted frame report "blocked"), `durable_outcome` is now
+per-frame so a withheld frame can neither read an unbound value nor report a
+previous frame's outcome, and the **real** `run_live` loop is covered by ten
+offline wiring tests (disabled, LIVE, SPOOF, UNKNOWN, invalid observation,
+recognition failure, track change, durable call ordering, no persistence).
+Temporal boundary equality is now tested from both sides. No threshold was
+invented or changed, the stage remains disabled by default, and no attendance,
+journal, database, biometric or camera operation was performed.
+
+Next checkpoint sequence: **P7.3 sign-off → P7.2a Threshold Calibration Design →
+P7.4 Liveness Validation.** P7.4 has not started and no real biometric data was
+collected, no camera opened and no live attendance test run. No optimization
+(O1–O7) is authorized or begun; no caching, downscaling, sampling or threading
+was added.
 
 ---
 

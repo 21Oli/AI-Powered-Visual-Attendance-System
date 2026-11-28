@@ -7,8 +7,11 @@ embeddings, and turns temporally verified recognitions into structured
 attendance events.
 
 **Status:** **Phase 6 (Docker / deployment) — COMPLETE, ACCEPTED WITH FINDINGS
-(2026-11-27).** Phase 7 (Advanced Liveness + Optimization) is **UNLOCKED — NOT
-STARTED**. Current position: **post-Phase-6 / pre-Phase-7**.
+(2026-11-27).** Phase 7 (Advanced Liveness + Optimization) is **IN PROGRESS**:
+P7.1 baseline measurement and P7.2 architecture are **accepted with findings**,
+and P7.3 has implemented the basic-liveness stage, which is **awaiting review,
+uncalibrated, and disabled by default**. P7.4 validation has **not** started and
+**no optimization exists**.
 
 Phase 6 acceptance covers deployment scope only; the application is **not fully
 complete or production-ready**. Still outstanding: attendance check-in/checkout
