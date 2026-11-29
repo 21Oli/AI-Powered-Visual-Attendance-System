@@ -8,9 +8,14 @@ attendance events.
 
 **Status:** **Phase 6 (Docker / deployment) — COMPLETE, ACCEPTED WITH FINDINGS
 (2026-11-27).** Phase 7 (Advanced Liveness + Optimization) is **IN PROGRESS**:
-P7.1 baseline measurement and P7.2 architecture are **accepted with findings**,
-and P7.3 has implemented the basic-liveness stage, which is **awaiting review,
-uncalibrated, and disabled by default**. P7.4 validation has **not** started and
+P7.1 baseline measurement and P7.2 architecture are **accepted with findings**;
+P7.3 implemented the basic-liveness stage and P7.3-R1 remediated its source
+audit; P7.2a threshold-calibration design, P7.4.1 validation plan, P7.4.2
+synthetic contract validation, P7.4.3 in-loop performance/failure-path evidence,
+P7.4.4 findings disposition & readiness gate and P7.4.5 bounded findings
+remediation are **complete**. The liveness stage remains **uncalibrated,
+disabled by default, and unverified on real faces**: calibration readiness,
+controlled real-world validation and production readiness are **NOT MET**, and
 **no optimization exists**.
 
 Phase 6 acceptance covers deployment scope only; the application is **not fully
@@ -18,7 +23,8 @@ complete or production-ready**. Still outstanding: attendance check-in/checkout
 lifecycle **untested** (no check-in route), biometric recognition **unverified**
 (embedding and model storage empty), non-Admin runtime RBAC **untested**, two
 residual sessions, logout replay not verified, and one known environment-coupled
-test failure (4,141 passed / 1 failed / 43 skipped). See
+test failure (see [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for the current
+full-suite count and the failure's disposition). See
 [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) and
 [docs/PHASE6_DOCKER_DEPLOYMENT.md](docs/PHASE6_DOCKER_DEPLOYMENT.md) §17.
 

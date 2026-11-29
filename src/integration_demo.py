@@ -88,6 +88,7 @@ from src.liveness import (
     LivenessService,
     LivenessStatus,
     REASON_FACE_LOST,
+    REASON_FACE_POLICY_REJECTED,
     REASON_MULTIPLE_FACES,
     REASON_QUALITY_REJECTED,
 )
@@ -1088,6 +1089,7 @@ def run_live(
                         last_liveness_track,
                         frame_observed_at,
                         len(detections),
+                        _face_policy_rejection_reason(len(detections)),
                         frames_processed,
                     )
             else:
@@ -1110,6 +1112,7 @@ def run_live(
                             last_liveness_track,
                             frame_observed_at,
                             1,
+                            REASON_QUALITY_REJECTED,
                             frames_processed,
                         )
                 elif recognizer is None or verifier is None or attendance is None:
@@ -1419,30 +1422,50 @@ def _apply_liveness_result(
     return liveness.track_id
 
 
+def _face_policy_rejection_reason(face_count: int) -> str:
+    """Map a face-count **policy** rejection to its honest reason code.
+
+    The policy rejects a frame for what the frame contained, not for how good
+    the face was, so a policy refusal must never be reported as a quality
+    rejection (AUD-06 / F-01). Each case gets its own code:
+
+    * ``0`` detections — no face was available at all (:data:`REASON_FACE_LOST`);
+    * more than one — the single-face policy refused the frame
+      (:data:`REASON_MULTIPLE_FACES`);
+    * exactly one — the policy itself refused a single detection
+      (:data:`REASON_FACE_POLICY_REJECTED`), which is *not* a quality outcome.
+    """
+    if face_count == 1:
+        return REASON_FACE_POLICY_REJECTED
+    if face_count > 1:
+        return REASON_MULTIPLE_FACES
+    return REASON_FACE_LOST
+
+
 def _record_liveness_rejection(
     liveness: LivenessService,
     verifier: object | None,
     previous_track: int | None,
     observed_at: float,
     face_count: int,
+    reason: str,
     frame_index: int,
 ) -> int | None:
     """Report an upstream-rejected frame to liveness and invalidate the window.
 
     Used for the two rejection paths that own no usable face geometry: the
-    face-count policy (``face_count`` 0 or >1) and the quality gate
-    (``face_count`` 1). ``liveness.record_rejected_frame`` maps this onto the
-    observation contract, so no fabricated box or landmark can leak in.
+    face-count policy and the quality gate. ``liveness.record_rejected_frame``
+    maps this onto the observation contract, so no fabricated box or landmark
+    can leak in.
+
+    The reason is supplied by the **call site** rather than derived from
+    ``face_count``: only the caller knows which gate refused the frame, and
+    deriving it from a count mislabels a policy refusal as ``quality_rejected``
+    (AUD-06 / F-01).
 
     Returns:
         The track id to remember for the next frame.
     """
-    if face_count == 1:
-        reason = REASON_QUALITY_REJECTED
-    elif face_count > 1:
-        reason = REASON_MULTIPLE_FACES
-    else:
-        reason = REASON_FACE_LOST
     result = liveness.record_rejected_frame(
         observed_at, face_count=face_count, reason=reason
     )

@@ -27,6 +27,7 @@ from src.liveness import (
     MATCHED_STATUS,
     REASON_EXCESSIVE_MOTION,
     REASON_FACE_LOST,
+    REASON_FACE_POLICY_REJECTED,
     REASON_FRAME_GAP_EXCEEDED,
     REASON_IDENTITY_AMBIGUOUS,
     REASON_IDENTITY_CHANGED,
@@ -42,6 +43,7 @@ from src.liveness import (
     REASON_TRACK_BROKEN,
     REASON_VARIATION_OBSERVED,
     REASON_WINDOW_TIMEOUT,
+    REJECTION_REASONS,
     LivenessInputError,
     LivenessObservation,
     LivenessResult,
@@ -213,6 +215,8 @@ def test_observation_carries_no_pixels_or_vectors() -> None:
     field_names = {
         field.name for field in dataclasses.fields(LivenessObservation)
     }
+    # ``rejection_reason`` was added by P7.4.5 (AUD-06 / F-01): it is a stable
+    # reason *code* the caller states, never geometry or biometric payload.
     assert field_names == {
         "observed_at",
         "box",
@@ -221,6 +225,7 @@ def test_observation_carries_no_pixels_or_vectors() -> None:
         "quality_accepted",
         "recognition_matched_id",
         "recognition_status",
+        "rejection_reason",
     }
 
 
@@ -1065,3 +1070,113 @@ def test_timestamp_regression_boundary_is_strictly_backwards() -> None:
     result = svc.observe(observation(0.099999999, dx=3))
     assert result is not None
     assert result.reason_code == REASON_TIMESTAMP_REGRESSION
+
+
+# ---------------------------------------------------------------------------
+# AUD-06 / F-01: the face-count policy refusal has its own reason code
+# ---------------------------------------------------------------------------
+
+
+def test_face_policy_rejection_reason_is_a_published_code() -> None:
+    assert REASON_FACE_POLICY_REJECTED in LIVENESS_REASON_CODES
+    assert REASON_FACE_POLICY_REJECTED in REJECTION_REASONS
+
+
+def test_rejection_reason_field_is_validated() -> None:
+    with pytest.raises(LivenessInputError):
+        LivenessObservation(
+            observed_at=0.0, quality_accepted=False, rejection_reason="nonsense"
+        )
+    # Every published rejection reason is accepted.
+    for reason in REJECTION_REASONS:
+        assert LivenessObservation(
+            observed_at=0.0, quality_accepted=False, rejection_reason=reason
+        ).rejection_reason == reason
+
+
+# ---------------------------------------------------------------------------
+# AUD-08 / F-02(a): the clock contract is enforced, not assumed
+# ---------------------------------------------------------------------------
+
+
+def test_clock_moving_backwards_fails_closed_and_clears_live() -> None:
+    svc, clock = service()
+    feed_varied(svc, count=4)
+    assert svc.state is LivenessState.LIVE
+    clock.set(-0.001)
+    assert svc.state is LivenessState.IDLE
+    assert svc.consume_live() is False
+
+
+def test_clock_moving_backwards_below_an_advanced_reading_fails_closed() -> None:
+    svc, clock = service()
+    feed_varied(svc, count=4)
+    clock.advance(0.1)
+    assert svc.state is LivenessState.LIVE
+    clock.set(0.05)  # plausible value, but behind the last reading
+    assert svc.state is LivenessState.IDLE
+    assert svc.consume_live() is False
+
+
+def test_non_finite_clock_reading_fails_closed() -> None:
+    for value in (float("nan"), float("inf"), float("-inf")):
+        svc, clock = service()
+        feed_varied(svc, count=4)
+        assert svc.state is LivenessState.LIVE, value
+        clock.set(value)
+        assert svc.state is LivenessState.IDLE, value
+        assert svc.consume_live() is False, value
+
+
+def test_stalled_clock_cannot_extend_live_past_ttl_of_frame_time() -> None:
+    svc, _ = service(live_ttl_s=0.5)
+    feed_varied(svc, count=4)  # LIVE decided at frame time 0.30; clock frozen
+    assert svc.state is LivenessState.LIVE
+    # A rejected frame 0.7 s later, with the clock still frozen, must expire it.
+    assert svc.observe(observation(1.0, face_count=0)) is None
+    assert svc.state is LivenessState.IDLE
+    assert svc.consume_live() is False
+
+
+def test_stalled_clock_live_cannot_be_replaced_by_a_new_usable_frame() -> None:
+    svc, _ = service(live_ttl_s=0.5)
+    feed_varied(svc, count=4)
+    # Frame time has moved past the TTL, so the old LIVE is gone before the new
+    # window opens; it can never be consumed later.
+    assert svc.observe(observation(1.5, dx=3)) is None
+    assert svc.state is LivenessState.COLLECTING
+    assert svc.consume_live() is False
+
+
+def test_stalled_clock_inside_ttl_keeps_the_normal_live_path() -> None:
+    svc, _ = service(live_ttl_s=0.5)
+    feed_varied(svc, count=4)
+    result = svc.observe(observation(0.5, dx=3))
+    assert result is not None
+    # Only 0.2 s of frame time elapsed: the ordinary "LIVE cannot be extended"
+    # rule closes the window, not the stalled-clock fallback.
+    assert result.reason_code == REASON_RESET
+
+
+def test_single_use_is_preserved_when_the_clock_then_moves_backwards() -> None:
+    svc, clock = service()
+    feed_varied(svc, count=4)
+    assert svc.consume_live() is True
+    clock.set(-5.0)
+    assert svc.consume_live() is False
+    assert svc.state is LivenessState.IDLE
+
+
+def test_reset_invalidates_a_live_before_any_clock_anomaly() -> None:
+    svc, clock = service()
+    feed_varied(svc, count=4)
+    svc.reset()
+    clock.set(-1.0)
+    assert svc.consume_live() is False
+
+
+def test_forward_clock_progression_still_consumes_inside_ttl() -> None:
+    svc, clock = service(live_ttl_s=0.5)
+    feed_varied(svc, count=4)
+    clock.advance(0.25)
+    assert svc.consume_live() is True

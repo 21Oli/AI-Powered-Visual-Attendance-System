@@ -15,7 +15,7 @@ Updated after every verified step — never ahead of implementation.
 | 4 | Web dashboard | Complete — Phase 4 acceptance recorded at Step 50 (P4.9) |
 | 5 | Security / RBAC / audit | Complete — owner-accepted 2026-11-20 with disclosed limitations; real-PostgreSQL Tier-2 concurrency **BLOCKED** |
 | 6 | Docker / deployment | **COMPLETE — ACCEPTED WITH FINDINGS (2026-11-27)** |
-| 7 | Advanced Liveness + Optimization | **IN PROGRESS — P7.1/P7.2/P7.3 accepted with findings (liveness implemented, uncalibrated and disabled by default); P7.3-R1 audit remediation complete; P7.4 and optimization not started** |
+| 7 | Advanced Liveness + Optimization | **IN PROGRESS — P7.1/P7.2/P7.3 accepted with findings; P7.3-R1 audit remediation complete; P7.2a calibration design complete; P7.4.1 plan, P7.4.2 synthetic validation, P7.4.3 in-loop evidence, P7.4.4 findings gate and P7.4.5 bounded remediation complete (liveness still uncalibrated and disabled by default); calibration, real-world validation, enablement and optimization not started** |
 
 Phase 6 acceptance covers deployment scope only. The application is **not complete
 and not production-ready**.
@@ -202,7 +202,9 @@ deployment has no model artifacts.
 Implemented: `src/liveness.py` (`LivenessService`, `LivenessObservation`,
 `LivenessResult`, `LivenessStatus`, `LivenessState`, 19 stable reason codes),
 `LivenessConfig` in `src/config.py`, opt-in wiring plus four composition helpers
-in `src/integration_demo.py`, and 83 new tests. `LIVE` is single-use,
+in `src/integration_demo.py`, and 83 new tests (P7.3's own count; the liveness
+family has grown since with P7.3-R1 and P7.4.5 coverage — see the P7.4.5 entry).
+`LIVE` is single-use,
 TTL-bounded and window-bound; only `LIVE` passes the gate, `SPOOF`/`UNKNOWN`/
 exceptions fail closed; `SPOOF` has exactly one condition (a rigidly motionless
 complete window) and capture failures are always `UNKNOWN`; the window is
@@ -242,11 +244,69 @@ Temporal boundary equality is now tested from both sides. No threshold was
 invented or changed, the stage remains disabled by default, and no attendance,
 journal, database, biometric or camera operation was performed.
 
-Next checkpoint sequence: **P7.3 sign-off → P7.2a Threshold Calibration Design →
-P7.4 Liveness Validation.** P7.4 has not started and no real biometric data was
-collected, no camera opened and no live attendance test run. No optimization
-(O1–O7) is authorized or begun; no caching, downscaling, sampling or threading
-was added.
+**P7.4.1 — Liveness validation plan: COMPLETE (2026-11-28, planning only).** Report:
+[docs/PHASE7_4_1_LIVENESS_VALIDATION_PLAN.md](docs/PHASE7_4_1_LIVENESS_VALIDATION_PLAN.md).
+Defines a four-level acceptance framework, 25 software-contract cases, 15
+integration cases, 14 metrics (FAR/FRR explicitly **NOT MEASURED**), the
+robustness and threat assessments, a data-governance plan for any future human
+study, and a parameter-by-parameter threshold evaluation in which every value is
+recorded as **not configured** (no default exists). The plan states the measured
+couplings that any calibration must respect (`max_frame_gap_s` versus the measured
+≈185–506 ms frame period; three `min_consistent_frames` inside one window) and
+records that liveness has **no product enablement path** (no CLI flag, no backend
+reference), so Level 3 has nothing to measure on. **No experiment was executed, no
+threshold was chosen, no camera was opened, no biometric data was touched, and no
+source, test or configuration file changed.**
+
+**P7.2a — Threshold calibration design: COMPLETE (design only).** Report:
+[docs/PHASE7_2A_THRESHOLD_CALIBRATION_DESIGN.md](docs/PHASE7_2A_THRESHOLD_CALIBRATION_DESIGN.md).
+15-field parameter inventory, dependency matrix, calibration methodology, metrics,
+statistical planning and a 15-item readiness gate. **No value is chosen**: every
+owner decision (D1–D13) is recorded `PENDING`, and the document declares no
+readiness of its own.
+
+**P7.4.2 — Synthetic contract validation: COMPLETE — `PASS WITH FINDINGS`.**
+Report:
+[docs/PHASE7_4_2_SYNTHETIC_CONTRACT_VALIDATION_REPORT.md](docs/PHASE7_4_2_SYNTHETIC_CONTRACT_VALIDATION_REPORT.md).
+Nine contract categories (state machine, single use, TTL/clock, boundaries,
+track/identity, integration wiring) exercised against synthetic inputs; 109
+liveness tests passed and the full suite reproduced its declared baseline.
+AUD-06 and AUD-08 were re-confirmed (not remediated) with new runtime evidence.
+
+**P7.4.3 — In-loop performance & failure paths: COMPLETE — `PASS WITH FINDINGS`.**
+Report:
+[docs/PHASE7_4_3_IN_LOOP_PERFORMANCE_FAILURE_PATH_REPORT.md](docs/PHASE7_4_3_IN_LOOP_PERFORMANCE_FAILURE_PATH_REPORT.md).
+18 of 20 failure scenarios driven through the real `run_live` (all passed, zero
+unauthorised attendance calls); two are unreachable in-loop without changing
+behaviour and are covered by P7.4.2 unit evidence. Timing coupling confirmed:
+a 0.51 s observation interval invalidates every window (`frame_gap_exceeded`).
+
+**P7.4.4 — Findings disposition & readiness gate: COMPLETE WITH FINDINGS.**
+Report:
+[docs/PHASE7_4_4_FINDINGS_DISPOSITION_READINESS_GATE.md](docs/PHASE7_4_4_FINDINGS_DISPOSITION_READINESS_GATE.md).
+Consolidated every Phase 7 finding into one register: **24 open** (0 CRITICAL,
+0 HIGH, 2 MEDIUM, 10 LOW, 12 INFO) and 6 resolved, with owner decisions
+`OD-01`–`OD-12`. Gate verdicts: synthetic contract **PASS WITH FINDINGS**,
+remediation **ready**, calibration / real-world / production **NOT MET**.
+Note on numbering: this gate — not the constrained pilot — is now P7.4.4; earlier
+documents used P7.4.4 for the pilot (recorded there as finding F-22/`OD-11`).
+
+**P7.4.5 — Bounded findings remediation: COMPLETE (2026-11-29).** Report:
+[docs/PHASE7_4_5_BOUNDED_FINDINGS_REMEDIATION_REPORT.md](docs/PHASE7_4_5_BOUNDED_FINDINGS_REMEDIATION_REPORT.md).
+Remediated exactly the authorized items: **F-01** (a face-count-policy refusal is
+no longer reported as `quality_rejected`), **F-02(a)** (expiry now rejects a
+non-finite or backwards clock and cannot extend a `LIVE` on a stalled clock) and
+**F-07** (`caplog` privacy assertions over every liveness log path), plus the
+documentation reconciliation. No threshold, default, attendance rule, journal,
+schema, security policy or dependency changed; the stage remains disabled by
+default.
+
+Next checkpoint sequence (each requires its own authorization): **owner decisions
+`OD-01`–`OD-12` → optional bounded follow-ups (F-08 design, F-05 timing policy) →
+P7.2a calibration execution → constrained real-world pilot (never started) →
+validation report.** No real biometric data has been collected, no camera opened
+and no live attendance test run. No optimization (O1–O7) is authorized or begun; no
+caching, downscaling, sampling or threading was added.
 
 ---
 

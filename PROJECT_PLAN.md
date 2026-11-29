@@ -104,8 +104,11 @@ this roadmap update.
 ### Phase 7 — Advanced Liveness + Optimization
 
 **Status: IN PROGRESS — the basic liveness component is implemented (P7.3),
-source-audited and remediated (P7.3-R1), uncalibrated and disabled by default; no
-optimization exists.**
+source-audited and remediated (P7.3-R1), and validated synthetically (P7.4.2,
+P7.4.3). Its calibration design (P7.2a) and findings disposition (P7.4.4) are
+complete, and P7.4.5 remediated three bounded findings. The stage remains
+**uncalibrated and disabled by default**; calibration, real-world validation,
+enablement and every optimization remain **not started and not authorized**.
 
 The pre-Phase-7 planning checkpoint is **complete**: the current pipeline, the
 absent liveness capability, the optimization candidates and a proposed
@@ -134,7 +137,9 @@ Completed so far, both reviewable and neither changing runtime behaviour:
   [docs/PHASE7_3_LIVENESS_IMPLEMENTATION_REPORT.md](docs/PHASE7_3_LIVENESS_IMPLEMENTATION_REPORT.md):
   `src/liveness.py` (three outcomes, fps-independent window, geometric identity
   and track binding, single-use `LIVE`, fail-closed resets, 19 reason codes),
-  `LivenessConfig` with **no defaults**, opt-in pipeline wiring, 83 new tests.
+  `LivenessConfig` with **no defaults**, opt-in pipeline wiring, 83 new tests
+  (the liveness family has grown since with P7.3-R1's audit coverage and P7.4.5's
+  remediation tests; see `DEVELOPMENT_STATUS.md` for current counts).
   Every threshold remains `TBD` (P7.2 §15), so the stage runs only when a caller
   supplies a reviewed configuration; the pipeline default is off.
 - **P7.3-R1 — Source-audit remediation: COMPLETE — ACCEPTED WITH FINDINGS.**
@@ -143,13 +148,42 @@ Completed so far, both reviewable and neither changing runtime behaviour:
   per-frame durable outcome) and adds real-`run_live` wiring tests plus temporal
   boundary tests. No threshold, schema, storage format or attendance policy
   changed; the stage remains disabled by default.
+- **P7.4.1 — Liveness validation plan: COMPLETE (planning only, 2026-11-28).**
+  [docs/PHASE7_4_1_LIVENESS_VALIDATION_PLAN.md](docs/PHASE7_4_1_LIVENESS_VALIDATION_PLAN.md):
+  four-level acceptance framework, software-contract and integration test matrices,
+  14 metrics with FAR/FRR marked **NOT MEASURED**, robustness/threat assessments,
+  data-governance plan, and a threshold table in which every parameter is
+  **not configured**. Authorizes no execution, no calibration and no enablement.
+- **P7.2a — Threshold calibration design: COMPLETE (design only, 2026-11-29).**
+  [docs/PHASE7_2A_THRESHOLD_CALIBRATION_DESIGN.md](docs/PHASE7_2A_THRESHOLD_CALIBRATION_DESIGN.md):
+  parameter inventory, dependency matrix, measurement methodology, metrics,
+  statistical planning and a 15-item readiness gate. **No threshold is chosen**;
+  every owner decision (D1–D13) remains `PENDING`.
+- **P7.4.2 — Synthetic contract validation: COMPLETE — PASS WITH FINDINGS.**
+  [docs/PHASE7_4_2_SYNTHETIC_CONTRACT_VALIDATION_REPORT.md](docs/PHASE7_4_2_SYNTHETIC_CONTRACT_VALIDATION_REPORT.md):
+  nine contract categories exercised offline against synthetic inputs; AUD-06 and
+  AUD-08 re-confirmed with runtime evidence. No source change.
+- **P7.4.3 — In-loop performance & failure paths: COMPLETE — PASS WITH FINDINGS.**
+  [docs/PHASE7_4_3_IN_LOOP_PERFORMANCE_FAILURE_PATH_REPORT.md](docs/PHASE7_4_3_IN_LOOP_PERFORMANCE_FAILURE_PATH_REPORT.md):
+  18 of 20 failure scenarios driven through the real `run_live` with zero
+  unauthorised attendance calls; two are unreachable in-loop by design.
+- **P7.4.4 — Findings disposition & readiness gate: COMPLETE WITH FINDINGS.**
+  [docs/PHASE7_4_4_FINDINGS_DISPOSITION_READINESS_GATE.md](docs/PHASE7_4_4_FINDINGS_DISPOSITION_READINESS_GATE.md):
+  24 open findings consolidated (0 CRITICAL, 0 HIGH, 2 MEDIUM, 10 LOW, 12 INFO),
+  6 resolved, 12 owner decisions. Calibration, real-world and production
+  readiness are recorded **NOT MET**.
+- **P7.4.5 — Bounded findings remediation: COMPLETE (2026-11-29).**
+  [docs/PHASE7_4_5_BOUNDED_FINDINGS_REMEDIATION_REPORT.md](docs/PHASE7_4_5_BOUNDED_FINDINGS_REMEDIATION_REPORT.md):
+  F-01 rejection-reason classification, F-02(a) clock contract enforcement and
+  F-07 privacy log assertions, plus documentation reconciliation. No threshold,
+  default, attendance rule or dependency changed; the stage remains disabled.
 
 No optimization (O1–O7 — caching, detection-resolution reduction, frame
 sampling, threading) has been implemented or authorized.
 
-No Phase 7 implementation, test, source change or optimization has been
-performed. Implementation (P7.3) requires the owner's explicit review of the P7.2
-architecture and a separate authorization.
+No calibration has been executed, no threshold value exists, no camera was opened
+for liveness work, and no real biometric data was collected. Enabling the stage
+requires the owner's separate authorization after calibration evidence exists.
 
 Checkpoint sequence, current position marked:
 
@@ -161,13 +195,21 @@ Phase 7 Preflight → Architecture/Scope Review → Implementation Plan   ✅ co
 → P7.3 Liveness Implementation                                      ✅ complete
 → P7.3 Source Audit (read-only)                        ✅ pass with findings
 → P7.3-R1 Audit Remediation                                        ✅ complete
-→ P7.3 Sign-off + P7.2a Threshold Calibration Design                  ◻ next
-→ P7.4–P7.6 Validation, Optimization, Integration                     ◻ not authorized
+→ P7.4.1 Liveness Validation Plan (planning only)                  ✅ complete
+→ P7.2a Threshold Calibration Design (no values)                    ✅ complete
+→ P7.4.2 Synthetic Contract Validation                     ✅ pass w/ findings
+→ P7.4.3 In-Loop Performance & Failure Paths               ✅ pass w/ findings
+→ P7.4.4 Findings Disposition & Readiness Gate            ✅ complete w/ findings
+→ P7.4.5 Bounded Findings Remediation (F-01/F-02a/F-07)             ✅ complete
+→ Owner decisions OD-01…OD-12                                          ◻ next
+→ P7.2a Calibration Execution                                          ◻ not authorized
+→ Constrained real-world pilot / validation report                     ◻ not authorized
+→ P7.5–P7.6 Optimization, Integration                                 ◻ not authorized
 ```
 
-Do not begin P7.4 validation, and do not begin any optimization (O1–O7),
-without explicit authorization. Liveness must not be enabled with invented
-thresholds.
+Do not begin calibration, real-world validation, enablement or any optimization
+(O1–O7) without explicit authorization. Liveness must not be enabled with
+invented thresholds: no threshold value exists anywhere in the repository.
 
 ## Intended repository structure
 

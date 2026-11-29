@@ -321,8 +321,11 @@ Six subphases, each independently reviewable. **Nothing here is authorised.**
 
 ### P7.3 — Liveness implementation (heuristic gate, primary approach A2 + A1)
 
-**STATUS: IMPLEMENTED (2026-11-28) — awaiting review; uncalibrated, stage
-disabled by default.** Report:
+**STATUS: IMPLEMENTED (2026-11-28) — source-audited (P7.3 audit) and remediated
+(P7.3-R1), then validated synthetically (P7.4.2/P7.4.3); uncalibrated, stage
+disabled by default.** This P7.3 status line is preserved as the historical
+record of that checkpoint; current status lives in `DEVELOPMENT_STATUS.md`.
+Report:
 [docs/PHASE7_3_LIVENESS_IMPLEMENTATION_REPORT.md](PHASE7_3_LIVENESS_IMPLEMENTATION_REPORT.md).
 `src/liveness.py` implements the accepted P7.2 contract with three outcomes, an
 fps-independent window, geometric identity binding and single-use `LIVE`

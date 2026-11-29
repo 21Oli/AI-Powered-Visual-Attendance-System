@@ -29,8 +29,10 @@ from src.face_detection import FaceDetection
 from src.face_recognition import RecognitionResult, RecognitionStatus
 from src.integration_demo import (
     _apply_liveness_result,
+    _face_policy_rejection_reason,
     _liveness_allows_attendance,
     _liveness_observation,
+    _record_liveness_rejection,
 )
 from src.liveness import (
     LivenessObservation,
@@ -38,8 +40,12 @@ from src.liveness import (
     LivenessService,
     LivenessStatus,
     MATCHED_STATUS,
+    REASON_FACE_LOST,
+    REASON_FACE_POLICY_REJECTED,
     REASON_IDENTITY_CHANGED,
     REASON_INTERNAL_ERROR,
+    REASON_MULTIPLE_FACES,
+    REASON_QUALITY_REJECTED,
     REASON_STATIC_SEQUENCE,
 )
 from src.temporal_verification import (
@@ -520,3 +526,122 @@ def test_no_project_wide_liveness_configuration_exists() -> None:
     assert not hasattr(config_module, "LIVENESS")
     with pytest.raises(TypeError):
         LivenessConfig()  # type: ignore[call-arg]
+
+
+# ---------------------------------------------------------------------------
+# AUD-06 / F-01: a rejection reason names the gate that actually refused
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("face_count", "expected"),
+    [
+        (0, REASON_FACE_LOST),
+        (1, REASON_FACE_POLICY_REJECTED),
+        (2, REASON_MULTIPLE_FACES),
+        (3, REASON_MULTIPLE_FACES),
+    ],
+)
+def test_face_policy_reason_is_chosen_by_path_not_by_counts_alone(
+    face_count: int, expected: str
+) -> None:
+    assert _face_policy_rejection_reason(face_count) == expected
+
+
+class RecordingLiveness(LivenessService):
+    """Liveness service that remembers each rejection report's result.
+
+    ``_record_liveness_rejection`` returns the track id (it feeds
+    ``_apply_liveness_result``), so the result itself is observed here. The
+    behaviour under test is the real service's: only observation is added.
+    """
+
+    def __init__(self, **kwargs: object) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self.recorded: list[LivenessResult | None] = []
+
+    def record_rejected_frame(
+        self, observed_at: float, *, face_count: int, reason: str
+    ) -> LivenessResult | None:
+        result = super().record_rejected_frame(
+            observed_at, face_count=face_count, reason=reason
+        )
+        self.recorded.append(result)
+        return result
+
+
+def _open_window(service: LivenessService) -> None:
+    """Give the service one valid observation so a window exists to close."""
+    service.observe(
+        LivenessObservation(
+            observed_at=0.0,
+            box=BOX,
+            landmarks=BASE_LANDMARKS,
+            face_count=1,
+            quality_accepted=True,
+            recognition_matched_id="EMP-1",
+            recognition_status=MATCHED_STATUS,
+        )
+    )
+
+
+def _windowed_service() -> RecordingLiveness:
+    service = RecordingLiveness(config=config(), monotonic_clock=FakeClock())
+    _open_window(service)
+    return service
+
+
+def test_policy_rejection_with_one_detection_is_not_a_quality_rejection() -> None:
+    """The AUD-06 case: a policy refusal of a single-face frame."""
+    liveness = _windowed_service()
+    _record_liveness_rejection(
+        liveness, None, None, 0.1, 1, _face_policy_rejection_reason(1), 2
+    )
+    result = liveness.recorded[-1]
+    assert result is not None
+    assert result.status is LivenessStatus.UNKNOWN
+    assert result.reason_code == REASON_FACE_POLICY_REJECTED
+    assert result.reason_code != REASON_QUALITY_REJECTED
+
+
+def test_quality_rejection_keeps_its_own_reason() -> None:
+    liveness = _windowed_service()
+    _record_liveness_rejection(
+        liveness, None, None, 0.1, 1, REASON_QUALITY_REJECTED, 2
+    )
+    result = liveness.recorded[-1]
+    assert result is not None
+    assert result.reason_code == REASON_QUALITY_REJECTED
+
+
+@pytest.mark.parametrize(
+    ("face_count", "expected"),
+    [(0, REASON_FACE_LOST), (2, REASON_MULTIPLE_FACES), (5, REASON_MULTIPLE_FACES)],
+)
+def test_face_count_rejections_are_unchanged(
+    face_count: int, expected: str
+) -> None:
+    liveness = _windowed_service()
+    _record_liveness_rejection(
+        liveness,
+        None,
+        None,
+        0.1,
+        face_count,
+        _face_policy_rejection_reason(face_count),
+        2,
+    )
+    result = liveness.recorded[-1]
+    assert result is not None
+    assert result.reason_code == expected
+
+
+def test_rejected_frame_without_an_open_window_still_reports_nothing() -> None:
+    liveness = RecordingLiveness(config=config(), monotonic_clock=FakeClock())
+    assert (
+        _record_liveness_rejection(
+            liveness, None, None, 0.0, 1, REASON_FACE_POLICY_REJECTED, 1
+        )
+        == 0
+    )
+    assert liveness.recorded == [None]

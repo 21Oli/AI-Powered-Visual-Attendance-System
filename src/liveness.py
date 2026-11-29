@@ -51,6 +51,10 @@ The three outcomes (P7.2 §7)
     blur, occlusion, missing landmarks, low frame rate, dropped frames, camera
     stalls and excessive motion are capture problems and are ``UNKNOWN``.
 
+A ``LIVE`` result stays single-use even when the clock misbehaves: expiry never
+accepts a non-finite or backwards reading, and a stalled clock cannot keep an
+unconsumed ``LIVE`` valid beyond ``live_ttl_s`` of frame time (AUD-08 / F-02).
+
 ``UNKNOWN``
     Insufficient, invalid, interrupted or ambiguous evidence. This is the
     fail-closed default: any exception, any contract breach inside the evidence
@@ -128,6 +132,7 @@ __all__ = [
     "REASON_FACE_LOST",
     "REASON_MULTIPLE_FACES",
     "REASON_QUALITY_REJECTED",
+    "REASON_FACE_POLICY_REJECTED",
     "REASON_LANDMARKS_MISSING",
     "REASON_LANDMARKS_INVALID",
     "REASON_TRACK_BROKEN",
@@ -139,6 +144,7 @@ __all__ = [
     "REASON_EXCESSIVE_MOTION",
     "REASON_RESET",
     "REASON_INTERNAL_ERROR",
+    "REJECTION_REASONS",
 ]
 
 _logger = get_logger(__name__)
@@ -222,6 +228,10 @@ REASON_FACE_LOST: Final[str] = "face_lost"
 REASON_MULTIPLE_FACES: Final[str] = "multiple_faces"
 #: ``UNKNOWN``: the quality gate rejected the face in a frame.
 REASON_QUALITY_REJECTED: Final[str] = "quality_rejected"
+#: ``UNKNOWN``: the face-count **policy** rejected a frame that carried exactly
+#: one detection. Distinct from :data:`REASON_QUALITY_REJECTED`: no quality
+#: assessment refused this face, the policy did (AUD-06 / F-01).
+REASON_FACE_POLICY_REJECTED: Final[str] = "face_policy_rejected"
 #: ``UNKNOWN``: the detection carried no landmark set.
 REASON_LANDMARKS_MISSING: Final[str] = "landmarks_missing"
 #: ``UNKNOWN``: wrong landmark count, or geometrically implausible landmarks.
@@ -256,6 +266,7 @@ LIVENESS_REASON_CODES: Final[frozenset[str]] = frozenset(
         REASON_FACE_LOST,
         REASON_MULTIPLE_FACES,
         REASON_QUALITY_REJECTED,
+        REASON_FACE_POLICY_REJECTED,
         REASON_LANDMARKS_MISSING,
         REASON_LANDMARKS_INVALID,
         REASON_TRACK_BROKEN,
@@ -267,6 +278,19 @@ LIVENESS_REASON_CODES: Final[frozenset[str]] = frozenset(
         REASON_EXCESSIVE_MOTION,
         REASON_RESET,
         REASON_INTERNAL_ERROR,
+    }
+)
+
+#: Reasons a caller may **state** when reporting an upstream-rejected frame.
+#: The caller is the only party that knows which gate refused the frame, so the
+#: service uses the stated reason instead of re-deriving it from ``face_count``
+#: (AUD-06 / F-01).
+REJECTION_REASONS: Final[frozenset[str]] = frozenset(
+    {
+        REASON_FACE_LOST,
+        REASON_MULTIPLE_FACES,
+        REASON_QUALITY_REJECTED,
+        REASON_FACE_POLICY_REJECTED,
     }
 )
 
@@ -314,6 +338,11 @@ class LivenessObservation:
             require ``MATCHED`` inside a window. ``None`` on both identity
             fields means "identity not supplied", which disables the identity
             rule; the pipeline always supplies them.
+        rejection_reason: Set **only** when the caller reports a frame its own
+            gate refused (:meth:`LivenessService.record_rejected_frame`). It is
+            one of :data:`REJECTION_REASONS`, and it is what the result reports
+            — the service never re-derives it from ``face_count``, which would
+            label a face-count-policy refusal as a quality rejection (AUD-06).
     """
 
     observed_at: float
@@ -323,6 +352,7 @@ class LivenessObservation:
     quality_accepted: bool = True
     recognition_matched_id: str | None = None
     recognition_status: str | None = None
+    rejection_reason: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.observed_at, (int, float)) or isinstance(
@@ -390,6 +420,14 @@ class LivenessObservation:
                 raise LivenessInputError(
                     f"{name} must be None or a non-empty str, got {value!r}"
                 )
+        if (
+            self.rejection_reason is not None
+            and self.rejection_reason not in REJECTION_REASONS
+        ):
+            raise LivenessInputError(
+                "rejection_reason must be None or one of "
+                f"{sorted(REJECTION_REASONS)}, got {self.rejection_reason!r}"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -608,8 +646,12 @@ class LivenessService:
             values. There is no default and no project-wide instance because no
             threshold has an empirical value yet (P7.2 §15); supplying an
             unreviewed value is a caller decision, never a library default.
-        monotonic_clock: Injectable non-decreasing elapsed-seconds callable used
-            for ``LIVE``/terminal TTL expiry only (default ``time.monotonic``).
+        monotonic_clock: Injectable finite, non-decreasing elapsed-seconds
+            callable used for ``LIVE``/terminal TTL expiry only (default
+            ``time.monotonic``). The contract is **enforced**, not assumed: a
+            non-finite or backwards reading, and a reading that has not
+            advanced since ``LIVE`` was issued, all fail closed instead of
+            extending an authorization (AUD-08 / F-02).
 
     Raises:
         LivenessInputError: ``config`` is not a ``LivenessConfig`` or the clock
@@ -656,7 +698,14 @@ class LivenessService:
         #: never stored after the window closes and never logged.
         self._identity_ref: str | None = None
         self._live_at: float | None = None
+        #: Frame instant of the ``LIVE`` decision, used only to bound a ``LIVE``
+        #: when the injected clock has stalled (AUD-08 / F-02).
+        self._live_decided_at: float | None = None
         self._terminal_at: float | None = None
+        #: Highest clock reading seen by :meth:`_expire`. Deliberately **not**
+        #: cleared by ``_reset_internal``: it describes the clock, not the
+        #: window, and a backwards step must stay detectable (AUD-08 / F-02).
+        self._last_clock_read: float | None = None
 
     # ------------------------------------------------------------------
     # Public surface
@@ -721,26 +770,26 @@ class LivenessService:
 
         Args:
             observed_at: Monotonic frame-read instant.
-            face_count: Detections in the frame (``0`` or ``>1``).
+            face_count: Detections in the frame.
             reason: One of :data:`REASON_FACE_LOST`,
-                :data:`REASON_MULTIPLE_FACES` or
-                :data:`REASON_QUALITY_REJECTED`; anything else raises.
+                :data:`REASON_MULTIPLE_FACES`,
+                :data:`REASON_QUALITY_REJECTED` or
+                :data:`REASON_FACE_POLICY_REJECTED`; anything else raises.
+                The caller states why **it** refused the frame, so a policy
+                refusal is never reported as a quality rejection (AUD-06).
 
         Returns:
             ``None`` when no window was open (nothing to invalidate), otherwise
             the ``UNKNOWN`` result that closed the window.
 
         Raises:
-            LivenessInputError: ``reason`` is not one of the three allowed codes.
+            LivenessInputError: ``reason`` is not one of
+                :data:`REJECTION_REASONS`.
         """
-        allowed = (
-            REASON_FACE_LOST,
-            REASON_MULTIPLE_FACES,
-            REASON_QUALITY_REJECTED,
-        )
-        if reason not in allowed:
+        if reason not in REJECTION_REASONS:
             raise LivenessInputError(
-                f"reason must be one of {allowed}, got {reason!r}"
+                "reason must be one of "
+                f"{sorted(REJECTION_REASONS)}, got {reason!r}"
             )
         return self.observe(
             LivenessObservation(
@@ -749,17 +798,18 @@ class LivenessService:
                 landmarks=None,
                 face_count=face_count,
                 quality_accepted=False,
+                rejection_reason=reason,
             )
         )
 
     def consume_live(self) -> bool:
         """Consume the current ``LIVE`` authorization exactly once.
 
-        Returns:
+                Returns:
             ``True`` **only** when the service is in ``LIVE``, the result is
             still inside ``live_ttl_s``, and it had not been consumed before.
             Every other case resets the service and returns ``False`` (fail
-            closed) — including a broken clock.
+            closed) — including a raising, non-finite or backwards clock.
 
         Consumption is what makes reuse impossible: the state is cleared before
         returning, so a second call cannot succeed, and no boolean flag exists
@@ -822,7 +872,7 @@ class LivenessService:
         self, observation: LivenessObservation
     ) -> LivenessResult | None:
         now = float(observation.observed_at)
-        self._expire()
+        self._expire(observed_at=now)
 
         # -- upstream rejections ----------------------------------------
         usable = (
@@ -837,6 +887,13 @@ class LivenessService:
                 # decision is due: report "no decision" rather than fabricate a
                 # terminal result for a window that never opened.
                 return None
+            if observation.rejection_reason is not None:
+                # The caller stated which gate refused the frame. That reason is
+                # authoritative: inferring it from ``face_count`` would report a
+                # face-count-policy refusal as ``quality_rejected`` (AUD-06).
+                return self._terminate(
+                    LivenessStatus.UNKNOWN, observation.rejection_reason, now
+                )
             if observation.face_count != 1:
                 return self._terminate(
                     LivenessStatus.UNKNOWN,
@@ -983,6 +1040,7 @@ class LivenessService:
 
         self._state = LivenessState.LIVE
         self._live_at = live_at
+        self._live_decided_at = now
         _logger.debug(
             "liveness window complete: status=live observations=%d span=%.1f",
             count,
@@ -1059,16 +1117,61 @@ class LivenessService:
         except Exception:  # noqa: BLE001 - a clock failure must not authorize
             return fallback
 
-    def _expire(self) -> None:
-        """Apply TTL expiry to ``LIVE`` and terminal states."""
+    def _expire(self, *, observed_at: float | None = None) -> None:
+        """Apply TTL expiry to ``LIVE`` and terminal states.
+
+        The injected clock is required to be **finite and non-decreasing**, and
+        the service enforces that instead of assuming it (AUD-08 / F-02):
+
+        * a non-finite reading (``nan``/``inf``) clears the state, because it
+          cannot bound an elapsed interval;
+        * a reading below the previous one clears the state, so a backwards
+          clock can never keep an authorization alive;
+        * when the clock has not advanced at all since ``LIVE`` was issued, the
+          caller's own frame timeline (``observed_at``) bounds freshness, so a
+          stalled clock cannot extend a ``LIVE`` indefinitely.
+
+        A clock that **raises** propagates to the caller, which fails closed.
+
+        Args:
+            observed_at: The frame's monotonic instant when this call comes
+                from :meth:`_observe`; ``None`` for pure clock reads
+                (:attr:`state`, :meth:`consume_live`).
+        """
+        now = float(self._clock())
+        if not math.isfinite(now):
+            # nan/inf cannot express an elapsed interval: fail closed.
+            self._reset_internal()
+            return
+        previous = self._last_clock_read
+        if previous is not None and now < previous:
+            # A backwards clock must never preserve an authorization.
+            _logger.debug(
+                "liveness clock moved backwards; failing closed"
+            )
+            self._reset_internal()
+            return
+        self._last_clock_read = now
+
         if self._state is LivenessState.LIVE:
             if self._live_at is None:
                 self._reset_internal()
                 return
+            if now - self._live_at > self._config.live_ttl_s:
+                self._reset_internal()
+                return
             if (
-                float(self._clock()) - self._live_at
+                observed_at is not None
+                and self._live_decided_at is not None
+                and now == self._live_at
+                and float(observed_at) - self._live_decided_at
                 > self._config.live_ttl_s
             ):
+                # The clock has not advanced since issuance, so it cannot bound
+                # freshness; the frame timeline does, and it has expired.
+                _logger.debug(
+                    "liveness live expired on a stalled clock; failing closed"
+                )
                 self._reset_internal()
             return
         if self._state in (LivenessState.SPOOF, LivenessState.UNKNOWN):
@@ -1090,4 +1193,5 @@ class LivenessService:
         self._max_displacement = 0.0
         self._identity_ref = None
         self._live_at = None
+        self._live_decided_at = None
         self._terminal_at = None
