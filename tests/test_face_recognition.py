@@ -593,21 +593,26 @@ class TestStorageFailure:
             return listed
 
         monkey = service  # use explicit subclass-free interception below
-        original_load = EmbeddingStorageService.load
+        # H-O1: recognition now reads the array through the internal
+        # _load_from_metadata seam (the sidecar is already parsed), so
+        # intercept that seam instead of the public load() method. The
+        # behavioural contract under test is unchanged.
+        original_load = EmbeddingStorageService._load_from_metadata
 
-        def load_after_race(self, employee_id):  # noqa: ANN001
+        def load_after_race(self, metadata):  # noqa: ANN001
+            employee_id = metadata.employee_id
             for suffix in (".npz", ".meta.json"):
                 (embeddings_dir / f"{employee_id}{suffix}").unlink(
                     missing_ok=True
                 )
-            return original_load(self, employee_id)
+            return original_load(self, metadata)
 
-        EmbeddingStorageService.load = load_after_race
+        EmbeddingStorageService._load_from_metadata = load_after_race
         try:
             with pytest.raises(RecognitionStorageError, match="disappeared"):
                 service.recognize(make_crop())
         finally:
-            EmbeddingStorageService.load = original_load
+            EmbeddingStorageService._load_from_metadata = original_load
 
 
 # ---------------------------------------------------------------------------

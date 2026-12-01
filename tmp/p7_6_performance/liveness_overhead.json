@@ -1,0 +1,22 @@
+{
+  "component": "src.liveness.LivenessService.observe",
+  "config": "synthetic test values (no shipped defaults exist)",
+  "per_observation_us": {
+    "p50": 15.802,
+    "p95": 33.478,
+    "max": 33.822,
+    "min": 10.512
+  },
+  "per_window_us": {
+    "p50": 63.207,
+    "p95": 133.913,
+    "max": 135.289,
+    "min": 42.046
+  },
+  "windows_measured": 2000,
+  "live_closes": 2000,
+  "observations_per_window": 4,
+  "batches": 20,
+  "python": "3.14.7",
+  "note": "Isolated component measurement; not an end-to-end pipeline figure and not a threshold-calibration result."
+}

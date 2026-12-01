@@ -419,10 +419,26 @@ class EmbeddingStorageService:
         corrupted ID still raises its typed error). Sorted for
         deterministic order.
         """
+        return tuple(
+            sorted({meta.employee_id for meta in self._metadata_snapshot()})
+        )
+
+    def _metadata_snapshot(self) -> tuple[EmbeddedRecordMetadata, ...]:
+        """One directory pass over the complete, schema-valid records.
+
+        Internal (H-O1). Same inclusion rules as :meth:`list_employee_ids` — a
+        corrupt sidecar or a sidecar whose array file is missing is skipped, a
+        traversal-unsafe declared ID still raises — but the **parsed metadata
+        is returned**, so a caller that goes on to load records does not
+        re-read and re-parse the same sidecar.
+
+        The snapshot is taken from the current directory contents on every call
+        and is never stored: there is no cache, no TTL and no shared state.
+        """
         embeddings_dir = self._settings.embeddings_dir
         if not embeddings_dir.is_dir():
             return ()
-        ids: list[str] = []
+        found: list[EmbeddedRecordMetadata] = []
         for metadata_file in sorted(embeddings_dir.iterdir()):
             if (
                 metadata_file.is_file()
@@ -438,8 +454,28 @@ class EmbeddingStorageService:
                     self._record_path(stem).is_file()
                     and self._metadata_path(stem) == metadata_file
                 ):
-                    ids.append(meta.employee_id)
-        return tuple(sorted(set(ids)))
+                    found.append(meta)
+        found.sort(key=lambda meta: meta.employee_id)
+        return tuple(found)
+
+    def _load_from_metadata(
+        self, metadata: EmbeddedRecordMetadata
+    ) -> StoredEmbedding:
+        """Load one record whose sidecar came from :meth:`_metadata_snapshot`.
+
+        Internal (H-O1): the array is read and validated exactly as
+        :meth:`load` would validate it — this method only skips the sidecar
+        re-read, never a check. Nothing is cached between calls.
+        """
+        if not isinstance(metadata, EmbeddedRecordMetadata):
+            raise EmbeddingStorageInputError(
+                "metadata must be an EmbeddedRecordMetadata from "
+                f"_metadata_snapshot(), got {type(metadata).__name__}"
+            )
+        stem = _safe_record_stem(metadata.employee_id)
+        return self._read_validated_vector(
+            stem, metadata, metadata.employee_id
+        )
 
     # ------------------------------------------------------------------
     # Paths (record-name stems are already traversal-proof)
@@ -583,6 +619,41 @@ class EmbeddingStorageService:
                 f"{metadata.employee_id!r}, not the requested "
                 f"{requested_id!r}; refusing to return a mismatched "
                 "identity"
+            )
+        return self._read_validated_vector(stem, metadata, requested_id)
+
+    def _read_validated_vector(
+        self,
+        stem: str,
+        metadata: EmbeddedRecordMetadata,
+        requested_id: str,
+    ) -> StoredEmbedding:
+        """Validate one record's array against its (already parsed) sidecar.
+
+        Factored out of :meth:`_read_record` for H-O1 so the recognition path
+        can reuse a sidecar it has already read. This remains the **only**
+        place a stored array is deserialized, so both callers run identical
+        validation: dimension contract, dtype, shape, finiteness, declared-vs-
+        actual dimension.
+        """
+        record_path = self._record_path(stem)
+        metadata_path = self._metadata_path(stem)
+        if not record_path.is_file() and not metadata_path.is_file():
+            raise EmbeddingRecordNotFoundError(
+                f"no stored embedding record for employee {requested_id!r}"
+            )
+        if not metadata_path.is_file():
+            raise CorruptEmbeddingRecordError(
+                f"embedding record for employee {requested_id!r} has no "
+                "metadata sidecar; the record is incomplete and not loaded"
+            )
+        if not record_path.is_file():
+            # The sidecar was present when the caller looked; a record that
+            # lost its array file in between is incomplete, not absent.
+            raise CorruptEmbeddingRecordError(
+                f"embedding record for employee {requested_id!r} has a "
+                "metadata sidecar but no array file; the record is "
+                "incomplete and not loaded"
             )
         if metadata.dimension <= 0:
             raise CorruptEmbeddingRecordError(

@@ -1,0 +1,334 @@
+{
+  "note": "SYNTHETIC geometry only. Fixture configuration, not calibration and not a recommendation. No biometric data was read.",
+  "fixture_config": {
+    "min_observations": 3,
+    "max_observations": 16,
+    "min_window_s": 0.3,
+    "max_window_s": 2.0,
+    "min_observation_interval_s": 0.02,
+    "max_frame_gap_s": 0.5,
+    "min_observation_rate_hz": 2.0,
+    "static_ratio_floor": 0.002,
+    "max_motion_ratio": 0.2,
+    "track_centroid_ratio": 0.25,
+    "track_iou_floor": 0.5,
+    "track_scale_drift": 0.25,
+    "landmark_box_slack": 0.5,
+    "live_ttl_s": 0.5,
+    "terminal_ttl_s": 5.0
+  },
+  "static_floor_sweep": [
+    {
+      "static_ratio_floor": 0.0,
+      "step_px": {
+        "0": "live:variation_observed",
+        "1": "live:variation_observed",
+        "2": "live:variation_observed",
+        "3": "live:variation_observed",
+        "5": "live:variation_observed",
+        "10": "live:variation_observed",
+        "20": "live:variation_observed",
+        "30": "unknown:track_broken"
+      }
+    },
+    {
+      "static_ratio_floor": 0.001,
+      "step_px": {
+        "0": "spoof:static_sequence",
+        "1": "live:variation_observed",
+        "2": "live:variation_observed",
+        "3": "live:variation_observed",
+        "5": "live:variation_observed",
+        "10": "live:variation_observed",
+        "20": "live:variation_observed",
+        "30": "unknown:track_broken"
+      }
+    },
+    {
+      "static_ratio_floor": 0.002,
+      "step_px": {
+        "0": "spoof:static_sequence",
+        "1": "live:variation_observed",
+        "2": "live:variation_observed",
+        "3": "live:variation_observed",
+        "5": "live:variation_observed",
+        "10": "live:variation_observed",
+        "20": "live:variation_observed",
+        "30": "unknown:track_broken"
+      }
+    },
+    {
+      "static_ratio_floor": 0.005,
+      "step_px": {
+        "0": "spoof:static_sequence",
+        "1": "live:variation_observed",
+        "2": "live:variation_observed",
+        "3": "live:variation_observed",
+        "5": "live:variation_observed",
+        "10": "live:variation_observed",
+        "20": "live:variation_observed",
+        "30": "unknown:track_broken"
+      }
+    },
+    {
+      "static_ratio_floor": 0.01,
+      "step_px": {
+        "0": "spoof:static_sequence",
+        "1": "live:variation_observed",
+        "2": "live:variation_observed",
+        "3": "live:variation_observed",
+        "5": "live:variation_observed",
+        "10": "live:variation_observed",
+        "20": "live:variation_observed",
+        "30": "unknown:track_broken"
+      }
+    },
+    {
+      "static_ratio_floor": 0.02,
+      "step_px": {
+        "0": "spoof:static_sequence",
+        "1": "spoof:static_sequence",
+        "2": "live:variation_observed",
+        "3": "live:variation_observed",
+        "5": "live:variation_observed",
+        "10": "live:variation_observed",
+        "20": "live:variation_observed",
+        "30": "unknown:track_broken"
+      }
+    },
+    {
+      "static_ratio_floor": 0.05,
+      "step_px": {
+        "0": "spoof:static_sequence",
+        "1": "spoof:static_sequence",
+        "2": "spoof:static_sequence",
+        "3": "spoof:static_sequence",
+        "5": "live:variation_observed",
+        "10": "live:variation_observed",
+        "20": "live:variation_observed",
+        "30": "unknown:track_broken"
+      }
+    },
+    {
+      "static_ratio_floor": 0.1,
+      "step_px": {
+        "0": "spoof:static_sequence",
+        "1": "spoof:static_sequence",
+        "2": "spoof:static_sequence",
+        "3": "spoof:static_sequence",
+        "5": "spoof:static_sequence",
+        "10": "live:variation_observed",
+        "20": "live:variation_observed",
+        "30": "unknown:track_broken"
+      }
+    }
+  ],
+  "period_sweep": [
+    {
+      "period_s": 0.02,
+      "effective_fps": 50.0,
+      "decision": null,
+      "observations": null,
+      "window_span_s": null,
+      "state": "collecting"
+    },
+    {
+      "period_s": 0.05,
+      "effective_fps": 20.0,
+      "decision": "live:variation_observed",
+      "observations": 7,
+      "window_span_s": 0.3,
+      "state": "live"
+    },
+    {
+      "period_s": 0.1,
+      "effective_fps": 10.0,
+      "decision": "live:variation_observed",
+      "observations": 4,
+      "window_span_s": 0.3,
+      "state": "live"
+    },
+    {
+      "period_s": 0.1848,
+      "effective_fps": 5.411,
+      "decision": "live:variation_observed",
+      "observations": 3,
+      "window_span_s": 0.3696,
+      "state": "live"
+    },
+    {
+      "period_s": 0.25,
+      "effective_fps": 4.0,
+      "decision": "live:variation_observed",
+      "observations": 3,
+      "window_span_s": 0.5,
+      "state": "live"
+    },
+    {
+      "period_s": 0.3,
+      "effective_fps": 3.333,
+      "decision": "live:variation_observed",
+      "observations": 3,
+      "window_span_s": 0.6,
+      "state": "live"
+    },
+    {
+      "period_s": 0.4,
+      "effective_fps": 2.5,
+      "decision": "live:variation_observed",
+      "observations": 3,
+      "window_span_s": 0.8,
+      "state": "live"
+    },
+    {
+      "period_s": 0.5058,
+      "effective_fps": 1.977,
+      "decision": "unknown:frame_gap_exceeded",
+      "observations": 1,
+      "window_span_s": 0.0,
+      "state": "unknown"
+    },
+    {
+      "period_s": 0.51,
+      "effective_fps": 1.961,
+      "decision": "unknown:frame_gap_exceeded",
+      "observations": 1,
+      "window_span_s": 0.0,
+      "state": "unknown"
+    },
+    {
+      "period_s": 0.6,
+      "effective_fps": 1.667,
+      "decision": "unknown:frame_gap_exceeded",
+      "observations": 1,
+      "window_span_s": 0.0,
+      "state": "unknown"
+    }
+  ],
+  "rate_floor_sweep": [
+    {
+      "min_observation_rate_hz": 0.5,
+      "achieved_rate_hz": 5.0,
+      "decision": "live:variation_observed"
+    },
+    {
+      "min_observation_rate_hz": 1.0,
+      "achieved_rate_hz": 5.0,
+      "decision": "live:variation_observed"
+    },
+    {
+      "min_observation_rate_hz": 2.0,
+      "achieved_rate_hz": 5.0,
+      "decision": "live:variation_observed"
+    },
+    {
+      "min_observation_rate_hz": 4.0,
+      "achieved_rate_hz": 5.0,
+      "decision": "live:variation_observed"
+    },
+    {
+      "min_observation_rate_hz": 5.2,
+      "achieved_rate_hz": 5.0,
+      "decision": "unknown:observation_rate_low"
+    },
+    {
+      "min_observation_rate_hz": 5.5,
+      "achieved_rate_hz": 5.0,
+      "decision": "unknown:observation_rate_low"
+    },
+    {
+      "min_observation_rate_hz": 10.0,
+      "achieved_rate_hz": 5.0,
+      "decision": "unknown:observation_rate_low"
+    }
+  ],
+  "motion_ceiling_sweep": [
+    {
+      "step_px": 3,
+      "normalized_displacement": 0.03,
+      "decision": "live:variation_observed"
+    },
+    {
+      "step_px": 5,
+      "normalized_displacement": 0.05,
+      "decision": "live:variation_observed"
+    },
+    {
+      "step_px": 10,
+      "normalized_displacement": 0.1,
+      "decision": "live:variation_observed"
+    },
+    {
+      "step_px": 19,
+      "normalized_displacement": 0.19,
+      "decision": "live:variation_observed"
+    },
+    {
+      "step_px": 21,
+      "normalized_displacement": 0.21,
+      "decision": "unknown:excessive_motion"
+    },
+    {
+      "step_px": 25,
+      "normalized_displacement": 0.25,
+      "decision": "unknown:excessive_motion"
+    },
+    {
+      "step_px": 30,
+      "normalized_displacement": 0.3,
+      "decision": "unknown:track_broken"
+    }
+  ],
+  "window_feasibility": [
+    {
+      "period_s": 0.1848,
+      "effective_fps": 5.411,
+      "feasible_first": {
+        "count": 3,
+        "span_s": 0.3696,
+        "rate_hz": 5.411,
+        "streak_frames_possible": true
+      },
+      "decidable": true
+    },
+    {
+      "period_s": 0.25,
+      "effective_fps": 4.0,
+      "feasible_first": {
+        "count": 3,
+        "span_s": 0.5,
+        "rate_hz": 4.0,
+        "streak_frames_possible": true
+      },
+      "decidable": true
+    },
+    {
+      "period_s": 0.3,
+      "effective_fps": 3.333,
+      "feasible_first": {
+        "count": 3,
+        "span_s": 0.6,
+        "rate_hz": 3.333,
+        "streak_frames_possible": true
+      },
+      "decidable": true
+    },
+    {
+      "period_s": 0.3696,
+      "effective_fps": 2.706,
+      "feasible_first": {
+        "count": 3,
+        "span_s": 0.7392,
+        "rate_hz": 2.706,
+        "streak_frames_possible": true
+      },
+      "decidable": true
+    },
+    {
+      "period_s": 0.5058,
+      "effective_fps": 1.977,
+      "feasible_first": null,
+      "decidable": false
+    }
+  ]
+}

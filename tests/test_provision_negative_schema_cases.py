@@ -1801,6 +1801,10 @@ def test_cli_refuses_a_wrong_target_before_connecting(monkeypatch, capsys) -> No
     monkeypatch.setenv(
         tool.DSN_ENV_VAR, "postgresql://u:p@localhost:5432/attendance"
     )
+    # This test asserts the *mismatch* contract. The forbidden-name precedence is
+    # covered by test_validate_target_refuses_a_forbidden_database_first, and leaving
+    # the list dependent on the workspace .env made this test non-hermetic (F-21).
+    monkeypatch.setattr(tool, "_forbidden_databases", lambda: ())
 
     exit_code = tool.main(["run", "--scenario", "N00", "--allow-live"])
     captured = capsys.readouterr()

@@ -469,8 +469,14 @@ class FaceRecognitionService:
         # similarity).
 
         # -- 3. Candidate IDs.
+        # H-O1: when discovering from storage, take one validated metadata
+        # snapshot and reuse it below instead of re-reading every sidecar.
+        metadata_snapshot: list[EmbeddedRecordMetadata] | None = None
         if candidate_employee_ids is None:
-            requested_ids = list(self._storage.list_employee_ids())
+            metadata_snapshot = list(
+                self._storage._metadata_snapshot()
+            )
+            requested_ids = [meta.employee_id for meta in metadata_snapshot]
         else:
             requested_ids = list(candidate_employee_ids)
             for requested_id in requested_ids:
@@ -488,7 +494,12 @@ class FaceRecognitionService:
 
         # -- 4. Eligibility (enrollment manifest presence, active status).
         candidates: list[tuple[str, StoredEmbedding]] = []
-        for employee_id in requested_ids:
+        pending: list[tuple[str, EmbeddedRecordMetadata | None]] = (
+            [(meta.employee_id, meta) for meta in metadata_snapshot]
+            if metadata_snapshot is not None
+            else [(employee_id, None) for employee_id in requested_ids]
+        )
+        for employee_id, prepared_metadata in pending:
             try:
                 if not self._is_eligible(
                     employee_id,
@@ -504,7 +515,12 @@ class FaceRecognitionService:
                 )
                 continue
             try:
-                record = self._storage.load(employee_id)
+                if prepared_metadata is None:
+                    record = self._storage.load(employee_id)
+                else:
+                    record = self._storage._load_from_metadata(
+                        prepared_metadata
+                    )
             except KeyError as exc:
                 # Listed by storage but unreadable now — treat as a
                 # storage race/absence contract violation, fail closed
