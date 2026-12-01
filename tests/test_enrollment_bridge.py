@@ -184,6 +184,11 @@ class TestSuccessfulBridge:
             embedder=QueryEmbedder(),
             storage=storage,
             settings=settings,
+            # P7.4.11: PostgreSQL is the sole active-status authority; this
+            # bridge test is about enrollment/embedding aggregation, so it
+            # injects a batch double that reports the fixture employee as
+            # present and active.
+            active_status_lookup=lambda ids: {i: True for i in ids},
         )
         query_crop = np.zeros((50, 50, 3), dtype=np.uint8)
         decision = recognizer.recognize(query_crop)

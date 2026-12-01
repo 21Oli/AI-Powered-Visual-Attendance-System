@@ -881,6 +881,37 @@ contract actually implemented in `src/employee_export.py`,
 
 ### 9.1 Source of truth for employee metadata (evidence, not invention)
 
+> **Corrected 2026-11-30 — Phase 7 P7.4.11, D-P7410-09.** This section
+> originally left recognition's active-status authority unstated and noted a
+> "divergence window" as unresolved. The owner-approved decision resolves it:
+>
+> * **PostgreSQL `employee.is_active` is the sole authority for *current*
+>   employee recognition and attendance eligibility** (D-P7410-01).
+> * The enrollment manifest is **enrollment and integrity metadata** — proof
+>   that an enrollment exists, with validated schema/identity — and is **not**
+>   an active-status authority (D-P7410-09).
+> * Where PostgreSQL reports active and the manifest says inactive, PostgreSQL
+>   wins, provided the independent enrollment/embedding/manifest-integrity and
+>   record-validation checks pass; where PostgreSQL reports inactive, the
+>   employee is ineligible regardless of the manifest (D-P7410-02).
+> * When the database cannot answer, the posture is fail closed with a typed
+>   eligibility-unavailability outcome, no manifest fallback and no automatic
+>   retry (D-P7410-03), bounded by the approved 2 s connect / 250 ms statement /
+>   3 s total budget (D-P7410-04). Missing or corrupt enrollment/embedding
+>   records stay fail-closed.
+> * Eligibility is checked twice — during recognition filtering and again at the
+>   attendance mutation boundary (D-P7410-05). The residual race between that
+>   final check and the durable attendance append is accepted and not claimed
+>   atomic.
+>
+> Implementation: `src/employee_repository.py` (`active_status`, one
+> parameterized `= ANY(%s)` statement per decision), `src/eligibility.py`
+> (typed fail-closed batch service with enforced bounds), `src/face_recognition.py`
+> (batch gate, PostgreSQL authority), `src/attendance.py` (boundary
+> revalidation), and `src/integration_demo.py` (live wiring plus DB-less
+> startup refusal). The export/import facts below describe the **metadata
+> import path only** and remain accurate in that scope.
+
 Repository investigation at `60289ff` found exactly one structured
 employee-metadata record:
 
@@ -902,9 +933,11 @@ employee-metadata record:
   import population.
 * Post-enrollment name/status changes are impossible today (nothing
   writes `is_active` after enrollment), so the manifest cannot currently
-  be stale relative to the database — but recognition keeps reading the
-  manifest's status, so a divergence window exists once DB-backed reads
-  arrive. That is recorded, not resolved, here.
+  be stale relative to the database. **Resolved 2026-11-30 (D-P7410-01/02/09):**
+  recognition no longer reads the manifest's status at all — a manifest
+  `is_active` value is type-checked for integrity and otherwise ignored, so
+  the divergence window this bullet once described no longer exists for
+  eligibility decisions.
 
 Approved: manifests are the **sole** upstream source; the importer never
 reads enrollment artifacts.

@@ -28,13 +28,27 @@ Trust boundary (documented, enforced)
 * Malformed or inconsistent inputs (wrong type, synthetic bogus
   status, ``VERIFIED`` without a valid employee ID) fail safely with
   typed errors and never produce events or state changes.
-* Employee active status: when the caller supplies an
-  ``active_lookup`` callable (the same injectable hook pattern the
-  Step 10 recognition service already uses — **no** new manifest or
-  storage reads), an inactive employee yields an ``INACTIVE_EMPLOYEE``
-  decision with no event. With ``active_lookup=None`` the engine does
-  **not** invent any active status — active gating is that hook's (or
-  the recognition stage's) responsibility, delegated by the caller.
+* Employee active status (Phase 7 P7.4.11, D-P7410-05): when the caller
+  supplies an ``active_status`` callable — the authoritative **batch**
+  PostgreSQL source, the same contract the Step 10 recognizer uses — the
+  engine re-reads the employee's status immediately before the policy
+  gates that can create or mutate an event. This is the attendance-
+  boundary **revalidation**: recognition already gated the candidate, and
+  the engine asks again at the mutation boundary, because the first
+  answer may be seconds old. An inactive **or nonexistent** employee
+  yields an ``INACTIVE_EMPLOYEE`` decision with no event and no state
+  change; an unavailable authority (:class:`~src.eligibility.
+  EligibilityUnavailable`) propagates **before** any mutation, so a
+  database failure can never produce an event or a cooldown/anchor
+  change. With ``active_status=None`` the engine invents nothing —
+  active gating stays delegated to the caller (the pre-P7.4.11 contract,
+  never used by the wired live/API paths).
+* **Accepted residual race (documented, never claimed otherwise):** the
+  revalidation above and the durable attendance append are two separate
+  stores, so an employee deactivated *between* the status read and the
+  append can still have one event recorded. There is no cross-store
+  atomicity between PostgreSQL and the append-only attendance journal,
+  and this engine does not claim any.
 
 Duplicate-suppression policy (in-memory, bounded, documented)
 --------------------------------------------------------------
@@ -101,6 +115,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
+from collections.abc import Mapping, Sequence
 from typing import Callable
 
 from src.config import ATTENDANCE, AttendanceConfig
@@ -145,7 +160,7 @@ class AttendanceInputError(AttendanceError, ValueError):
     Includes structurally malformed ``VERIFIED`` temporal results
     (missing/invalid employee ID), invalid clock outputs (naive or
     non-datetime wall values, non-finite monotonic values), and
-    malformed ``active_lookup`` returns — all fail safely with no
+    malformed ``active_status`` returns — all fail safely with no
     event and no state change.
     """
 
@@ -324,10 +339,10 @@ class AttendanceDecisionStatus(Enum):
     ``NOT_VERIFIED``       — the temporal result did not establish a
         verified identity (``COLLECTING``/``INTERRUPTED`` or a
         non-``VERIFIED`` input classification); no event.
-    ``INACTIVE_EMPLOYEE``  — the injectable ``active_lookup``
-        authoritative hook reports the verified employee inactive; no
-        event. With no hook supplied this status never occurs (the
-        engine invents no active status).
+    ``INACTIVE_EMPLOYEE``  — the injectable ``active_status``
+        authority reports the verified employee inactive, or does not
+        know the employee at all; no event. With no authority supplied
+        this status never occurs (the engine invents no active status).
     ``SUPPRESSED``         — an equivalent recent event exists within
         the configured cooldown for this employee; no event.
     ``AUTHORIZATION_REQUIRED`` — :meth:`AttendanceEngine.operator_checkout`
@@ -423,10 +438,13 @@ class AttendanceEngine:
         monotonic_clock: Injectable monotonically non-decreasing
             elapsed-seconds callable used for duplicate suppression
             (default ``time.monotonic``).
-        active_lookup: Optional authoritative hook delegating "is this
-            verified employee currently active?" (same injectable
-            pattern as the Step 10 recognition service). ``None``
-            delegates active gating upward — nothing is invented.
+        active_status: Optional authoritative **batch** hook answering
+            "is this employee currently active?" for the IDs it is given
+            (``employee_id -> bool``; the PostgreSQL authority, same
+            contract as the Step 10 recognizer). Called once, with just
+            this decision's employee, immediately before the event-
+            creating policy gates. ``None`` delegates active gating
+            upward — nothing is invented, and no manifest is consulted.
         open_session_lookup: Optional authoritative hook adjudicating
             "does this employee hold a currently open session?" for
             check-out decisions when the in-memory marker is absent or
@@ -451,7 +469,8 @@ class AttendanceEngine:
         config: AttendanceConfig = ATTENDANCE,
         clock_wall: Callable[[], datetime] = _UTC_NOW,
         monotonic_clock: Callable[[], float] = time.monotonic,
-        active_lookup: Callable[[str], bool] | None = None,
+        active_status: Callable[[Sequence[str]], Mapping[str, bool]]
+        | None = None,
         open_session_lookup: Callable[[str], bool] | None = None,
         event_id_factory: Callable[[], str] = default_event_id_factory,
     ) -> None:
@@ -475,10 +494,10 @@ class AttendanceEngine:
                 "event_id_factory must be a callable returning a unique "
                 f"ID str, got {type(event_id_factory).__name__}"
             )
-        if active_lookup is not None and not callable(active_lookup):
+        if active_status is not None and not callable(active_status):
             raise AttendanceInputError(
-                "active_lookup must be a callable taking the employee ID "
-                f"and returning a bool, got {type(active_lookup).__name__}"
+                "active_status must be a callable taking employee IDs and "
+                f"returning a mapping, got {type(active_status).__name__}"
             )
         if (
             open_session_lookup is not None
@@ -492,7 +511,7 @@ class AttendanceEngine:
         self._config = config
         self._clock_wall = clock_wall
         self._monotonic_clock = monotonic_clock
-        self._active_lookup = active_lookup
+        self._active_status = active_status
         self._open_session_lookup = open_session_lookup
         self._event_id_factory = event_id_factory
         self._cooldown = float(config.check_in_cooldown_seconds)
@@ -551,7 +570,7 @@ class AttendanceEngine:
         Raises:
             AttendanceInputError: malformed result/status or ``event_type``,
                 ``VERIFIED`` without a valid employee ID, an invalid
-                clock output, an invalid ``active_lookup`` or
+                clock output, an invalid ``active_status`` or
                 ``open_session_lookup`` return, or an event-ID
                 factory failure — in every case no event is created
                 and no suppression/session state changes.
@@ -880,27 +899,64 @@ class AttendanceEngine:
     def _refuse_inactive(
         self, employee_id: str, *, reason_code: str | None = None
     ) -> AttendanceDecision | None:
-        """Shared active gate (``None`` = eligible; never invents a status)."""
-        if self._active_lookup is None:
+        """Attendance-boundary active gate (``None`` = eligible).
+
+        Phase 7 P7.4.11 D-P7410-05: the authoritative status is re-read
+        here, at the mutation boundary, rather than trusted from the
+        recognition stage. Three outcomes:
+
+        * ``True`` → eligible (``None``), and the policy gates proceed;
+        * ``False`` → refused, with no event and no map change;
+        * **absent from the mapping** → the employee does not exist, so the
+          decision is refused too ("nonexistent" is never repaired into an
+          empty/inactive identity).
+
+        An unavailable authority propagates as the typed
+        :class:`~src.eligibility.EligibilityUnavailable` from the lookup
+        before anything is mutated, so a database failure is fail-closed
+        rather than a fabricated ``False``.
+        """
+        if self._active_status is None:
             return None
-        is_active = self._active_lookup(employee_id)
+        statuses = self._active_status((employee_id,))
+        if not isinstance(statuses, Mapping):
+            raise AttendanceInputError(
+                "active_status returned "
+                f"{type(statuses).__name__}, expected a mapping"
+            )
+        if employee_id not in statuses:
+            _logger.debug(
+                "attendance event withheld: employee unknown to the "
+                "authoritative active-status source"
+            )
+            return AttendanceDecision(
+                status=AttendanceDecisionStatus.INACTIVE_EMPLOYEE,
+                event=None,
+                reason=(
+                    "verified employee does not exist in the "
+                    "authoritative employee directory, so no attendance "
+                    "event may be created"
+                ),
+                reason_code=reason_code,
+            )
+        is_active = statuses[employee_id]
         if not isinstance(is_active, bool):
             raise AttendanceInputError(
-                f"employee {employee_id!r}: active_lookup returned "
+                f"employee {employee_id!r}: active_status returned "
                 f"{type(is_active).__name__}, expected bool"
             )
         if is_active:
             return None
         _logger.debug(
             "attendance event withheld: employee inactive per the "
-            "authoritative hook"
+            "authoritative active-status source"
         )
         return AttendanceDecision(
             status=AttendanceDecisionStatus.INACTIVE_EMPLOYEE,
             event=None,
             reason=(
                 "verified employee is inactive per the "
-                "authoritative active-status hook"
+                "authoritative active-status source"
             ),
             reason_code=reason_code,
         )

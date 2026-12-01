@@ -292,6 +292,25 @@ def _install_durable_double(
     return RecordingDurable
 
 
+class _EligibilityDouble:
+    """Injected authoritative active-status double (no database is used).
+
+    Phase 7 P7.4.11 makes PostgreSQL the sole active-status authority and
+    live mode refuses to start without one, so every live wiring test injects
+    this in-memory authority. It reports the requested IDs as active unless a
+    scripted status says otherwise, and it records each batch call so tests
+    can assert the one-call-per-decision contract.
+    """
+
+    def __init__(self, statuses: dict[str, bool] | None = None) -> None:
+        self.statuses = dict(statuses or {})
+        self.calls: list[tuple[str, ...]] = []
+
+    def active_status(self, employee_ids):
+        self.calls.append(tuple(employee_ids))
+        return {e: self.statuses.get(e, True) for e in employee_ids}
+
+
 def _run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -317,6 +336,7 @@ def _run(
             monotonic=clock,
             wall_clock=_fake_wall(),
             liveness_config=FIXTURE_CONFIG if liveness else None,
+            eligibility=_EligibilityDouble(),
         )
     else:
         frames = run_live(
@@ -324,6 +344,7 @@ def _run(
             config=LiveModeConfig(open_window=False),
             monotonic=clock,
             liveness_config=FIXTURE_CONFIG if liveness else None,
+            eligibility=_EligibilityDouble(),
         )
     installed["frames"] = frames
     return installed
@@ -365,6 +386,7 @@ def test_liveness_disabled_never_constructs_the_stage(
         config=LiveModeConfig(open_window=False),
         monotonic=installed["clock"],
         liveness_config=None,
+        eligibility=_EligibilityDouble(),
     )
 
     assert frames == 3

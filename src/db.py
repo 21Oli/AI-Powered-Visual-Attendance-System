@@ -50,6 +50,7 @@ __all__ = [
     "DatabaseUnavailableError",
     "MalformedDsnError",
     "parse_dsn",
+    "resolve_dsn",
     "open_connection",
 ]
 
@@ -129,6 +130,90 @@ def _connect(conninfo: str):
     import psycopg  # lazy: keeps the module import side-effect free
 
     return psycopg.connect(conninfo=conninfo)
+
+
+def _with_timeouts(
+    conninfo: str,
+    *,
+    connect_timeout: float | None,
+    statement_timeout_ms: float | None,
+) -> str:
+    """Return ``conninfo`` carrying the caller's bounded wait settings.
+
+    Both bounds travel **with this connection's conninfo**, so they can
+    never leak into another connection: ``connect_timeout`` is libpq's own
+    per-connect bound and ``statement_timeout`` is applied through the
+    session ``options`` of this one session (PostgreSQL resets it when the
+    session ends). Nothing is set globally and no module state is touched.
+
+    Raises
+    ------
+    ValueError
+        A timeout that is not a positive, finite number (caller-value
+        contract, consistent with this module's taxonomy).
+    """
+    keywords: dict[str, str] = {}
+    options: list[str] = []
+    if connect_timeout is not None:
+        seconds = _positive_timeout(connect_timeout, "connect_timeout")
+        # libpq expresses connect_timeout in whole seconds. Quietly raising a
+        # sub-second value to 1 s (the pre-P7.4.13 behaviour) handed the
+        # caller a *different* bound than the one it configured and hid the
+        # fact that the requested bound is unrepresentable (F-P7412-08), so an
+        # unrepresentable value is now a caller-value error.
+        if seconds < 1.0 or abs(seconds - round(seconds)) > 1e-9:
+            raise ValueError(
+                "connect_timeout must be a whole number of seconds >= 1 "
+                f"(libpq's granularity), got {connect_timeout!r}"
+            )
+        keywords["connect_timeout"] = str(int(round(seconds)))
+    if statement_timeout_ms is not None:
+        milliseconds = _positive_timeout(
+            statement_timeout_ms, "statement_timeout_ms"
+        )
+        # PostgreSQL accepts a bare number here as milliseconds; the value
+        # is emitted without a unit suffix on purpose (a suffixed value is
+        # rejected by older server releases). Truncating to whole
+        # milliseconds is documented; a bound below 1 ms would serialize as
+        # ``0``, which *disables* the timeout, so it is refused instead.
+        if milliseconds < 1.0:
+            raise ValueError(
+                "statement_timeout_ms must be at least 1 ms "
+                f"(0 disables the bound), got {statement_timeout_ms!r}"
+            )
+        options.append(f"-c statement_timeout={int(milliseconds)}")
+    if options:
+        # Preserve any ``options`` the caller's own DSN already carries (an
+        # operator ``search_path``, for example) and append ours: replacing
+        # the keyword silently dropped those settings (F-P7412-08). The bounds
+        # still travel only with this connection's conninfo.
+        existing = dict(_conninfo_module().conninfo_to_dict(conninfo)).get(
+            "options"
+        )
+        keywords["options"] = " ".join(
+            part
+            for part in ((existing or "").strip(), " ".join(options))
+            if part
+        )
+    if not keywords:
+        return conninfo
+    return _conninfo_module().make_conninfo(conninfo, **keywords)
+
+
+def _positive_timeout(value: object, name: str) -> float:
+    """Validate one bounded-wait argument (finite and strictly positive)."""
+    import math
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(
+            f"{name} must be a number, got {type(value).__name__}"
+        )
+    number = float(value)
+    if not math.isfinite(number) or number <= 0.0:
+        raise ValueError(
+            f"{name} must be finite and > 0, got {value!r}"
+        )
+    return number
 
 
 def _make_conninfo(dsn: str) -> str:
@@ -222,7 +307,43 @@ def parse_dsn(dsn: str) -> dict:
     return dict(_conninfo_module().conninfo_to_dict(_redact(conninfo)))
 
 
-def open_connection(dsn: str | None = None):
+def resolve_dsn(dsn: str | None = None) -> str | None:
+    """Resolve the effective PostgreSQL connection target, or ``None``.
+
+    This is the **single** resolution rule every database-touching layer
+    already relies on (see the module's lazily resolved connection):
+
+    1. an explicit ``dsn`` argument wins;
+    2. otherwise ``load_settings().database_url`` — the
+       ``ATTENDANCE_DATABASE_URL`` configuration — is re-read *now*.
+
+    It exists so callers can decide "is an authoritative database
+    configured?" without inspecting ``AppSettings.database_url`` alone.
+    A checker that looked only at a passed-in settings field would wrongly
+    report "unconfigured" whenever the DSN is supplied through the
+    environment, which is the documented, supported path.
+
+    Returns
+    -------
+    str | None
+        The stripped DSN, or ``None`` when neither source supplies a
+        non-blank value. Never raises for a blank/whitespace value: a
+        blank target is reported as *absent*, and
+        :func:`open_connection` keeps its own typed refusal for that case.
+    """
+    resolved = dsn if dsn is not None else load_settings().database_url
+    if not isinstance(resolved, str):
+        return None
+    text = resolved.strip()
+    return text or None
+
+
+def open_connection(
+    dsn: str | None = None,
+    *,
+    connect_timeout: float | None = None,
+    statement_timeout_ms: float | None = None,
+):
     """Open a live PostgreSQL connection lazily, on demand.
 
     Resolution priority (documented): (1) an explicit ``dsn`` argument;
@@ -238,6 +359,16 @@ def open_connection(dsn: str | None = None):
     dsn:
         Explicit PostgreSQL DSN. Takes strict precedence over the
         configured value when provided.
+    connect_timeout:
+        Optional libpq connect bound in seconds (applied to *this*
+        connection only). The approved live-eligibility policy uses
+        2 seconds; other callers keep the driver default by passing
+        ``None``.
+    statement_timeout_ms:
+        Optional PostgreSQL ``statement_timeout`` in milliseconds for
+        this session only (the approved live-eligibility policy uses
+        250 ms). Applied through the session ``options`` of this
+        connection, so it never persists beyond it.
 
     Returns
     -------
@@ -263,19 +394,24 @@ def open_connection(dsn: str | None = None):
     """
 
     # Resolution: explicit argument beats the environment, resolved
-    # fresh on every call.
-    resolved = dsn if dsn is not None else load_settings().database_url
+    # fresh on every call (the same rule :func:`resolve_dsn` documents).
+    resolved = resolve_dsn(dsn)
 
-    if resolved is None or not resolved.strip():
+    if resolved is None:
         raise DatabaseUnavailableError(
             "No usable PostgreSQL connection target: " "ATTENDANCE_DATABASE_URL is unset (and no explicit dsn was given)."
         )
 
     try:
         conninfo: str = _make_conninfo(resolved)
+        conninfo = _with_timeouts(
+            conninfo,
+            connect_timeout=connect_timeout,
+            statement_timeout_ms=statement_timeout_ms,
+        )
     except ValueError:
-        # Malformed DSN is the caller's value error: re-raise unchanged,
-        # consistent with parse_dsn's contract.
+        # Malformed DSN / invalid timeout is the caller's value error:
+        # re-raise unchanged, consistent with parse_dsn's contract.
         raise
 
     started = time.perf_counter()

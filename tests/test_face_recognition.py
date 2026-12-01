@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 from src.config import AppSettings, RecognitionConfig
+from src.eligibility import EligibilityUnavailable
 from src.embedding_storage import (
     CorruptEmbeddingRecordError,
     EmbeddingRecordFormatError,
@@ -111,12 +112,28 @@ def store(
         )
 
 
+def _all_active(employee_ids):
+    """Batch authority double: every requested ID exists and is active.
+
+    P7.4.11 made PostgreSQL the sole active-status authority, so every
+    recognition test must supply an authority; this one answers "active"
+    for exactly the IDs it is asked about, which reproduces the pre-
+    P7.4.11 default decision path for the eligibility-agnostic tests.
+    """
+    return {employee_id: True for employee_id in employee_ids}
+
+
+def _no_such_employee(_employee_ids):
+    """Batch authority double: no requested ID exists in the directory."""
+    return {}
+
+
 def build(
     settings: AppSettings,
     query: np.ndarray,
     config: RecognitionConfig | None = None,
     *,
-    active_lookup=None,
+    active_status_lookup=_all_active,
     eligibility_error_policy: str = "fail_closed",
 ) -> FaceRecognitionService:
     return FaceRecognitionService(
@@ -124,7 +141,7 @@ def build(
         storage=EmbeddingStorageService(settings=settings),
         config=config or RecognitionConfig(),
         settings=settings,
-        active_lookup=active_lookup,
+        active_status_lookup=active_status_lookup,
         eligibility_error_policy=eligibility_error_policy,
     )
 
@@ -646,34 +663,127 @@ class TestIdPreservation:
 
 
 # ---------------------------------------------------------------------------
-# 18. Active/inactive employee eligibility (manifest authority)
+# 18. Employee eligibility — PostgreSQL authority (P7.4.11:
+#     D-P7410-01/02/03/07). The manifest decides enrollment and integrity;
+#     it never decides current active status.
 # ---------------------------------------------------------------------------
 
 
 class TestEligibility:
-    def test_inactive_employee_per_manifest_is_excluded(
+    def test_database_active_wins_over_inactive_manifest(
         self, settings: AppSettings
     ) -> None:
+        """D-P7410-02: DB active + manifest inactive → eligible."""
+        # The manifest says inactive; PostgreSQL (the injected authority)
+        # says this employee exists and is active. The database wins.
         store(settings, "INACTIVE", unit(8, 0), is_active=False)
-        store(settings, "ACTIVE", 0.5 * unit(8, 0))  # same direction
         result = build(settings, unit(8, 0)).recognize(make_crop())
-        # INACTIVE matches at 1.0 but is excluded; ACTIVE (also similar)
-        # is the only eligible candidate → matched.
+        assert result.status is RecognitionStatus.MATCHED
+        assert result.employee_id == "INACTIVE"
+
+    def test_database_inactive_is_excluded(
+        self, settings: AppSettings
+    ) -> None:
+        """D-P7410-02: DB inactive → ineligible regardless of manifest."""
+        store(settings, "INACTIVE", unit(8, 0), is_active=True)
+        store(settings, "ACTIVE", 0.5 * unit(8, 0))  # same direction
+        result = build(
+            settings,
+            unit(8, 0),
+            active_status_lookup=lambda ids: {
+                i: (i != "INACTIVE") for i in ids
+            },
+        ).recognize(make_crop())
         assert result.status is RecognitionStatus.MATCHED
         assert result.employee_id == "ACTIVE"
 
-    def test_all_inactive_yields_no_candidates(
+    def test_all_database_inactive_yields_no_candidates(
         self, settings: AppSettings
     ) -> None:
-        store(settings, "INACTIVE", unit(8, 0), is_active=False)
-        result = build(settings, unit(8, 0)).recognize(make_crop())
+        store(settings, "INACTIVE", unit(8, 0), is_active=True)
+        result = build(
+            settings,
+            unit(8, 0),
+            active_status_lookup=lambda ids: {i: False for i in ids},
+        ).recognize(make_crop())
         assert result.status is RecognitionStatus.NO_CANDIDATES
 
-    def test_inactive_embeddings_not_deleted(
+    def test_nonexistent_database_employee_is_ineligible(
         self, settings: AppSettings
     ) -> None:
-        store(settings, "INACTIVE", unit(8, 0), is_active=False)
-        build(settings, unit(8, 0)).recognize(make_crop())
+        store(settings, "GHOST", unit(8, 0), is_active=True)
+        result = build(
+            settings, unit(8, 0), active_status_lookup=_no_such_employee
+        ).recognize(make_crop())
+        assert result.status is RecognitionStatus.NO_CANDIDATES
+
+    def test_no_authority_configured_refuses_to_decide(
+        self, settings: AppSettings
+    ) -> None:
+        """D-P7410-03/08: no authority is never a manifest fallback."""
+        store(settings, "E", unit(8, 0), is_active=True)
+        with pytest.raises(EligibilityUnavailable):
+            build(
+                settings, unit(8, 0), active_status_lookup=None
+            ).recognize(make_crop())
+
+    def test_authority_failure_fails_the_whole_decision(
+        self, settings: AppSettings
+    ) -> None:
+        store(settings, "E", unit(8, 0), is_active=True)
+
+        def broken(ids):
+            raise EligibilityUnavailable("database unavailable (test double)")
+
+        with pytest.raises(EligibilityUnavailable):
+            build(
+                settings, unit(8, 0), active_status_lookup=broken
+            ).recognize(make_crop())
+
+    def test_one_batch_call_per_decision(
+        self, settings: AppSettings
+    ) -> None:
+        """P7.4.11 §7: one authority call for every candidate."""
+        store(settings, "A", unit(8, 0))
+        store(settings, "B", unit(8, 1))
+        store(settings, "C", unit(8, 2))
+        seen: list[tuple[str, ...]] = []
+
+        def recording(ids):
+            seen.append(tuple(ids))
+            return {i: True for i in ids}
+
+        build(settings, unit(8, 0), active_status_lookup=recording).recognize(
+            make_crop()
+        )
+        assert len(seen) == 1
+        assert sorted(seen[0]) == ["A", "B", "C"]
+
+    def test_no_snapshot_is_cached_across_decisions(
+        self, settings: AppSettings
+    ) -> None:
+        """D-P7410-07: one snapshot per decision, never across calls."""
+        store(settings, "A", unit(8, 0))
+        calls: list[int] = []
+
+        def counting(ids):
+            calls.append(len(ids))
+            return {i: True for i in ids}
+
+        service = build(settings, unit(8, 0), active_status_lookup=counting)
+        service.recognize(make_crop())
+        service.recognize(make_crop())
+        assert len(calls) == 2
+
+    def test_ineligible_embeddings_not_deleted(
+        self, settings: AppSettings
+    ) -> None:
+        store(settings, "INACTIVE", unit(8, 0), is_active=True)
+        build(
+            settings,
+            unit(8, 0),
+            active_status_lookup=lambda ids: {i: False for i in ids},
+        ).recognize(make_crop())
         assert EmbeddingStorageService(settings=settings).exists("INACTIVE")
 
     def test_missing_manifest_excluded_by_default(
@@ -727,22 +837,26 @@ class TestEligibility:
         assert result.status is RecognitionStatus.MATCHED
         assert result.employee_id == "OK"
 
-    def test_active_lookup_overrides_manifest(
-        self, settings: AppSettings
-    ) -> None:
-        store(settings, "E", unit(8, 0), is_active=True)
-        result = build(
-            settings, unit(8, 0), active_lookup=lambda _id: False
-        ).recognize(make_crop())
-        assert result.status is RecognitionStatus.NO_CANDIDATES
-
-    def test_active_lookup_non_bool_fails_closed(
+    def test_active_status_lookup_non_bool_fails_closed(
         self, settings: AppSettings
     ) -> None:
         store(settings, "E", unit(8, 0))
-        with pytest.raises(ManifestIntegrityError, match="active_lookup"):
+        with pytest.raises(ManifestIntegrityError, match="active_status_lookup"):
             build(
-                settings, unit(8, 0), active_lookup=lambda _id: "yes"
+                settings,
+                unit(8, 0),
+                active_status_lookup=lambda ids: {i: "yes" for i in ids},
+            ).recognize(make_crop())
+
+    def test_active_status_lookup_non_mapping_fails_closed(
+        self, settings: AppSettings
+    ) -> None:
+        store(settings, "E", unit(8, 0))
+        with pytest.raises(ManifestIntegrityError, match="mapping"):
+            build(
+                settings,
+                unit(8, 0),
+                active_status_lookup=lambda ids: [True for _ in ids],
             ).recognize(make_crop())
 
 

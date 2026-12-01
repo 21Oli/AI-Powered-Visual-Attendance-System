@@ -87,7 +87,9 @@ def _engine(
         ),
         clock_wall=clocks.wall,
         monotonic_clock=clocks.mono_now,
-        active_lookup=None if active is None else (lambda _id: active),
+        active_status=(
+            None if active is None else (lambda ids: {i: active for i in ids})
+        ),
         open_session_lookup=(
             None if open_session is None else (lambda _id: open_session)
         ),
@@ -149,7 +151,17 @@ def _harness(
     real = AttendanceEventStore(AppSettings(data_dir=tmp_path))
     employees = {(employee or _employee()).employee_id: (employee or _employee())}
     return Harness(
-        service=AttendanceQueryService(store or real),
+        service=AttendanceQueryService(
+            store or real,
+            # P7.4.13: the service requires an authoritative active-status
+            # source for the mutation boundary; here it answers from the same
+            # in-memory rows the employee lookup reads.
+            active_status=lambda ids: {
+                key: employees[key].is_active
+                for key in ids
+                if key in employees
+            },
+        ),
         store=real,
         lookup=lambda key: employees.get(key),
     )
@@ -602,7 +614,7 @@ def test_engine_refuses_a_wrong_type_hook_return() -> None:
         ),
         clock_wall=clocks.wall,
         monotonic_clock=clocks.mono_now,
-        active_lookup=lambda _id: "yes",  # type: ignore[return-value]
+        active_status=lambda ids: {i: "yes" for i in ids},  # type: ignore[dict-item]
     )
     with pytest.raises(AttendanceInputError):
         engine.operator_checkout(

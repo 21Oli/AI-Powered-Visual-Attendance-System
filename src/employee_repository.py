@@ -85,6 +85,16 @@ _GET_SQL: Final[str] = (
     f"SELECT {_SELECT_COLUMNS} FROM employee WHERE employee_id = %s"
 )
 
+#: One bounded statement for the whole candidate set of a recognition
+#: decision (Phase 7 P7.4.11, D-P7410-01/03/07). ``= ANY(%s)`` binds a
+#: single array parameter, so the batch is **parameterized** (never
+#: interpolated) and costs exactly one connection and one statement no
+#: matter how many candidates compete — the N-per-employee pattern this
+#: replaces issued one round trip per candidate.
+_ACTIVE_STATUS_SQL: Final[str] = (
+    "SELECT employee_id, is_active FROM employee WHERE employee_id = ANY(%s)"
+)
+
 _LIST_SQL_PREFIX: Final[str] = f"SELECT {_SELECT_COLUMNS} FROM employee"
 
 _KEYSET_CLAUSE_SQL: Final[str] = " WHERE employee_id > %s"
@@ -243,6 +253,97 @@ class EmployeeRepository:
         result = self._run(_GET_SQL, (employee_id.strip(),))
         row = result.fetchone()  # type: ignore[attr-defined]
         return None if row is None else _row_to_employee(row)
+
+    def active_status(
+        self, employee_ids: Iterable[str]
+    ) -> dict[str, bool]:
+        """Batch active-status read for one recognition decision.
+
+        Phase 7 P7.4.11 (D-P7410-01/03/05/07): PostgreSQL ``employee.
+        is_active`` is the **sole** current active-status authority, and a
+        decision needs the status of every candidate at once. One call =
+        one connection and **one** statement (see
+        :data:`_ACTIVE_STATUS_SQL`); no per-employee round trip exists.
+
+        The read is call-scoped by construction: nothing is stored on this
+        object or in module state, so no cross-call cache can exist
+        (D-P7410-07). The caller builds one snapshot per decision and
+        discards it.
+
+        Parameters
+        ----------
+        employee_ids:
+            Candidate IDs for **one** decision. Duplicates are collapsed
+            (the answer is per ID); order is irrelevant to the result.
+            An empty input performs **no** database work and returns an
+            empty mapping — an empty candidate set cannot be a status
+            query.
+
+        Returns
+        -------
+        dict[str, bool]
+            The status of every requested ID that **exists** in
+            PostgreSQL mapping to a real ``bool``. Absent IDs are simply
+            missing from the mapping: "nonexistent" is not a status value
+            and must not be confused with ``False`` (a caller decides
+            both are ineligible, but the taxonomy stays honest).
+
+        Raises
+        ------
+        EmployeeValidationError
+            A non-``str`` or blank ID — validated before any DB call.
+        Exception
+            Availability failures propagate untouched
+            (:class:`~src.db.DatabaseUnavailableError` and the rest); no
+            catch-all, no partial result, no implicit retry. A failed
+            batch therefore fails the **whole** eligibility decision
+            rather than authorizing a subset.
+        """
+        if isinstance(employee_ids, (str, bytes)):
+            raise EmployeeValidationError(
+                "active_status expects a collection of employee IDs, not a "
+                "single string"
+            )
+        unique_ids: list[str] = []
+        seen: set[str] = set()
+        for employee_id in employee_ids:
+            if not isinstance(employee_id, str) or not employee_id.strip():
+                raise EmployeeValidationError(
+                    "active_status employee IDs must be non-empty strings, "
+                    f"got {type(employee_id).__name__}"
+                )
+            exact = employee_id
+            if exact in seen:
+                continue
+            seen.add(exact)
+            unique_ids.append(exact)
+        if not unique_ids:
+            return {}
+
+        result = self._run(_ACTIVE_STATUS_SQL, (unique_ids,))
+        rows: Iterable[object] = result.fetchall()  # type: ignore[attr-defined]
+        statuses: dict[str, bool] = {}
+        for row in rows:
+            values = tuple(row)
+            if len(values) != 2:
+                raise RuntimeError(
+                    "active-status row shape mismatch: expected exactly "
+                    "(employee_id, is_active)"
+                )
+            stored_id, is_active = values
+            if not isinstance(stored_id, str) or not stored_id:
+                raise RuntimeError(
+                    "active-status row carries an invalid employee_id; "
+                    "refusing to build a status snapshot"
+                )
+            # A non-boolean status is a contract violation, never truthiness.
+            if not isinstance(is_active, bool):
+                raise RuntimeError(
+                    "active-status row carries a non-boolean is_active; "
+                    "refusing to interpret it"
+                )
+            statuses[stored_id] = is_active
+        return statuses
 
     def list(
         self,

@@ -87,7 +87,7 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final
@@ -308,12 +308,20 @@ class AttendanceQueryService:
             return value is rejected by ``AttendanceEvent`` itself.
         event_id_factory: Injectable unique-ID producer (default
             ``uuid.uuid4().hex``); validated by ``AttendanceEvent``.
+        active_status: The authoritative batch active-status callable
+            (:meth:`src.eligibility.EligibilityService.active_status` in
+            production, read from PostgreSQL). Required, not optional: the
+            check-out path must ask the authority immediately before the
+            mutation, so a construction without one fails here instead of
+            silently falling back to a request-scoped row (P7.4.13,
+            F-P7412-04).
     """
 
     def __init__(
         self,
         store: object,
         *,
+        active_status: Callable[[Sequence[str]], Mapping[str, bool]],
         clock_wall: Callable[[], datetime] | None = None,
         event_id_factory: Callable[[], str] | None = None,
     ) -> None:
@@ -325,7 +333,14 @@ class AttendanceQueryService:
                 f"(the AttendanceEventStore contract), got "
                 f"{type(store).__name__}"
             )
+        if not callable(active_status):
+            raise TypeError(
+                "active_status must be the authoritative batch eligibility "
+                "callable, got "
+                f"{type(active_status).__name__}"
+            )
         self._store = store
+        self._active_status = active_status
         self._clock_wall = clock_wall or (lambda: datetime.now(UTC))
         self._event_id_factory = event_id_factory or (lambda: uuid.uuid4().hex)
 
@@ -387,6 +402,10 @@ class AttendanceQueryService:
                 attempted.
             src.db.DatabaseUnavailableError: the metadata store could not be
                 reached while looking the employee up.
+            src.eligibility.EligibilityUnavailable: the authoritative fresh
+                eligibility read raised nothing usable at the mutation
+                boundary. Nothing is appended and no attendance state is
+                mutated (P7.4.13, F-P7412-04).
         """
         if not isinstance(employee_id, str) or not employee_id.strip():
             # A blank identifier cannot name an employee; treat it as absent
@@ -459,11 +478,15 @@ class AttendanceQueryService:
             config=ATTENDANCE,
             clock_wall=self._clock_wall,
             event_id_factory=self._event_id_factory,
-            # The repository row this request already read is the active-status
-            # authority; the engine invents nothing and issues no I/O.
-            active_lookup=lambda employee_id: (
-                employee_id == employee.employee_id and employee.is_active
-            ),
+            # Fresh authoritative eligibility at the mutation boundary
+            # (P7.4.13, F-P7412-04). The request-scoped repository row that
+            # used to answer this was read before the open-session fold and
+            # before the append, so a deactivation landing in that window
+            # could still authorize a check-out. This is the same batch
+            # contract the live path uses, so the engine keeps one code path,
+            # and it is one extra indexed lookup on the employee key per
+            # check-out — documented, not free, and not cached across calls.
+            active_status=self._active_status,
             # Journal-derived session authority (the same fold
             # ``make_journal_open_session_lookup`` delegates to), computed once
             # from the events already loaded for this request.
@@ -554,7 +577,7 @@ def build_default_services(
 ) -> tuple[EmployeeQueryService, AttendanceQueryService]:
     """Build the production services lazily (no connection, no filesystem).
 
-    Imported inside the function so :mod:`src.api` keeps its documented
+    Imported inside the function so this module keeps its documented
     import-hygiene contract: importing (or building the app for) the API pulls
     in no database driver, no attendance runtime and no camera stack.
     ``open_employee_repository`` connects nothing at construction, and
@@ -575,7 +598,16 @@ def build_default_services(
 
     from src.db_employee_repository import open_employee_repository
 
+    # One repository instance serves both services: it opens nothing at
+    # construction, and its ``active_status`` batch read is the authoritative
+    # eligibility source the check-out mutation boundary now asks
+    # (P7.4.13, F-P7412-04): one extra indexed lookup per check-out, never a
+    # request-scoped row and never a cached value.
+    repository = open_employee_repository()
     return (
-        EmployeeQueryService(open_employee_repository()),
-        AttendanceQueryService(AttendanceEventStore(settings)),
+        EmployeeQueryService(repository),
+        AttendanceQueryService(
+            AttendanceEventStore(settings),
+            active_status=repository.active_status,
+        ),
     )

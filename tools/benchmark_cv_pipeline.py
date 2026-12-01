@@ -87,6 +87,20 @@ LARGE_BOX = (120, 80, 400, 400)
 # ---------------------------------------------------------------------------
 
 
+def _benchmark_active_status(employee_ids):
+    """Synthetic active-status authority for this tool's own fixtures.
+
+    Phase 7 P7.4.11 made PostgreSQL the sole active-status authority, so the
+    recognizer refuses to decide without one. This benchmark measures CV
+    cost (detection, embedding, cosine, file I/O) on synthetic employees it
+    creates in a temporary directory — it is **not** an eligibility
+    measurement — so it injects an in-memory double rather than opening a
+    database. Nothing in its output is evidence about eligibility
+    behaviour or database latency.
+    """
+    return {employee_id: True for employee_id in employee_ids}
+
+
 def _percentile(sorted_samples: list[float], fraction: float) -> float:
     """Nearest-rank percentile on an already-sorted list."""
     if not sorted_samples:
@@ -551,7 +565,10 @@ def bench_storage_and_recognition(
             _write_manifest(settings, employee_id, f"Benchmark Fixture {i:03d}")
 
         recognizer = FaceRecognitionService(
-            embedder=embedder, storage=storage, settings=settings
+            embedder=embedder,
+            storage=storage,
+            settings=settings,
+            active_status_lookup=_benchmark_active_status,
         )
         query = synthetic_crop(240, seed=9999)
 
@@ -695,11 +712,14 @@ def bench_end_to_end(
     settings = AppSettings(data_dir=workdir / "data-n1")
     storage = EmbeddingStorageService(settings=settings)
     recognizer = FaceRecognitionService(
-        embedder=embedder, storage=storage, settings=settings
+        embedder=embedder,
+        storage=storage,
+        settings=settings,
+        active_status_lookup=_benchmark_active_status,
     )
     assessor = FaceQualityAssessor()
     verifier = TemporalVerifier()
-    engine = AttendanceEngine()
+    engine = AttendanceEngine(active_status=_benchmark_active_status)
 
     frames = [synthetic_frame(FRAME_W, FRAME_H, seed=200 + i) for i in range(40)]
     x, y, w, h = FACE_BOX

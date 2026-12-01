@@ -81,6 +81,7 @@ from typing import TYPE_CHECKING, Callable, Protocol, Sequence
 import numpy as np
 
 from src.config import AppSettings, LivenessConfig
+from src.eligibility import EligibilityUnavailable
 from src.face_detection import FaceDetection, FaceDetector
 from src.liveness import (
     LivenessObservation,
@@ -475,6 +476,11 @@ def run_smoke(
         storage=storage_service,
         config=RecognitionConfig(min_similarity=0.4, min_margin=None),
         settings=settings,
+        # Demo authority double (fixture employees only). The smoke mode is
+        # hardware- and database-free by contract; it must not be mistaken
+        # for a live authority, which is why live mode refuses to start
+        # without a real one (D-P7410-08).
+        active_status_lookup=_smoke_active_status,
     )
     verifier = TemporalVerifier(
         config=TemporalVerificationConfig(min_consistent_frames=3, window_frames=5),
@@ -502,6 +508,7 @@ def run_smoke(
             config=AttendanceConfig(),
             monotonic_clock=monotonic,
             clock_wall=wall,
+            active_status=_smoke_active_status,
             open_session_lookup=make_journal_open_session_lookup(
                 durable_store
             ),
@@ -524,7 +531,9 @@ def run_smoke(
         # Flag-off: exact pre-P2-5 engine construction (wall clock
         # untouched, no journal loaded or written anywhere).
         attendance = AttendanceEngine(
-            config=AttendanceConfig(), monotonic_clock=monotonic
+            config=AttendanceConfig(),
+            monotonic_clock=monotonic,
+            active_status=_smoke_active_status,
         )
 
     # -- Fixture (manifests only; no embedding files are touched beyond
@@ -811,6 +820,7 @@ def run_live(
     monotonic: Callable[[], float] | None = None,
     wall_clock: Callable[[], datetime] | None = None,
     liveness_config: LivenessConfig | None = None,
+    eligibility: object | None = None,
 ) -> int:
     """Run the opt-in, real-component live-camera pipeline loop.
 
@@ -852,6 +862,15 @@ def run_live(
             age computation (used when ``config.durable`` is set;
             default ``datetime.now(UTC)``). No journal is touched while
             it stays unset or ``config.durable`` is off.
+        eligibility: Optional authoritative active-status service
+            (:class:`~src.eligibility.EligibilityService`, or any object
+            exposing the same ``active_status(ids) -> dict[str, bool]``
+            contract). This is a **dependency injection seam for tests and
+            composition**, never an operator bypass: ``None`` builds the
+            real PostgreSQL service, and if no authoritative DSN can be
+            resolved the live mode refuses to start (D-P7410-08).
+            Recognition eligibility and the attendance-boundary
+            revalidation both use this one authority.
         liveness_config: Optional Phase 7 (P7.3) basic-liveness
             configuration. ``None`` (the default) leaves the liveness stage
             **out of the pipeline entirely**, so behaviour is byte-identical
@@ -894,6 +913,42 @@ def run_live(
             "(never auto-downloaded by this codebase)."
         )
         return 0
+
+    # -- Authoritative eligibility (P7.4.11, D-P7410-08) --------------------
+    # Live recognition must never run without an authoritative active-status
+    # source, and it must not be silently disabled: without one the run
+    # refuses to start. Resolution goes through the connection layer's own
+    # documented rule (explicit DSN, else ATTENDANCE_DATABASE_URL re-read
+    # now) — NOT through ``settings.database_url`` alone, because an
+    # environment-configured DSN is authoritative even when that settings
+    # field is ``None`` (F-P7410-01).
+    from src.db import resolve_dsn
+    from src.eligibility import open_postgres_eligibility
+
+    authority = eligibility
+    if authority is None:
+        if resolve_dsn(settings.database_url) is None:
+            _logger.error(
+                "live demo refused: no authoritative PostgreSQL "
+                "eligibility source is configured (ATTENDANCE_DATABASE_URL "
+                "unset); live recognition cannot enforce employee "
+                "eligibility"
+            )
+            print(
+                "[live-demo] ABORTED: no authoritative employee "
+                "eligibility source is configured, so live recognition "
+                "cannot enforce current active status. Set "
+                "ATTENDANCE_DATABASE_URL (the enrollment manifest is not "
+                "an active-status authority) or use --smoke. Nothing was "
+                "run and no camera was opened."
+            )
+            return 0
+        authority = open_postgres_eligibility(dsn=settings.database_url)
+    print(
+        "[live-demo] eligibility: PostgreSQL employee.is_active is the "
+        "sole current active-status authority (recognition gate + "
+        "attendance boundary revalidation)."
+    )
 
     if prereqs.sface_available:
         print(
@@ -942,6 +997,7 @@ def run_live(
         attendance = AttendanceEngine(
             monotonic_clock=monotonic,
             clock_wall=wall,
+            active_status=authority.active_status,
             open_session_lookup=make_journal_open_session_lookup(
                 durable_store
             ),
@@ -1034,6 +1090,7 @@ def run_live(
                 embedder=embedder,
                 storage=EmbeddingStorageService(settings=settings),
                 settings=settings,
+                active_status_lookup=authority.active_status,
             )
         verifier = None
         if recognizer is not None:
@@ -1057,8 +1114,13 @@ def run_live(
         if verifier is not None and durable_service is None:
             from src.attendance import AttendanceEngine
 
-            attendance = AttendanceEngine()
+            attendance = AttendanceEngine(
+                active_status=authority.active_status
+            )
 
+        # P7.4.10c: each mid-run eligibility outage rejects one frame and
+        # invalidates the evidence; the loop itself keeps running.
+        eligibility_outages = 0
         while True:
             if max_frames is not None and frames_processed >= max_frames:
                 print(f"[live-demo] frame budget ({max_frames}) exhausted.")
@@ -1124,101 +1186,134 @@ def run_live(
                 else:
                     from src.face_recognition import RecognitionStatus
 
-                    crop = _safe_crop(frame, quality.box)
-                    recognition = recognizer.recognize(crop)
+                    # P7.4.13 (F-P7412-01): the approved mid-run failure
+                    # policy covers the WHOLE frame decision — recognition,
+                    # temporal verification, liveness consumption and the
+                    # attendance/durable mutation boundary — not just the
+                    # recognizer call. An eligibility failure anywhere in it
+                    # rejects the frame, invalidates every piece of evidence
+                    # the frame collected, and continues the loop; nothing is
+                    # retried, nothing is appended, and no manifest fallback
+                    # exists.
+                    try:
+                        crop = _safe_crop(frame, quality.box)
+                        recognition = recognizer.recognize(crop)
 
-                    # P7.3 interleaved liveness (P7.2 §6.2): the observation is
-                    # collected for the frame that was just recognised, so the
-                    # window's identity-consistency rule sees this frame's own
-                    # recognition outcome. Liveness never blocks recognition;
-                    # only the attendance gate below requires it.
-                    live_result = None
-                    if liveness is not None:
-                        live_result = liveness.observe(
-                            _liveness_observation(
-                                frame_observed_at,
-                                quality.box,
-                                detection,
-                                recognition,
+                        # P7.3 interleaved liveness (P7.2 §6.2): the observation is
+                        # collected for the frame that was just recognised, so the
+                        # window's identity-consistency rule sees this frame's own
+                        # recognition outcome. Liveness never blocks recognition;
+                        # only the attendance gate below requires it.
+                        live_result = None
+                        if liveness is not None and recognition is not None:
+                            live_result = liveness.observe(
+                                _liveness_observation(
+                                    frame_observed_at,
+                                    quality.box,
+                                    detection,
+                                    recognition,
+                                )
                             )
-                        )
-                        last_liveness_track = _apply_liveness_result(
-                            liveness,
-                            verifier,
-                            last_liveness_track,
-                            live_result,
-                            frames_processed,
-                        )
+                            last_liveness_track = _apply_liveness_result(
+                                liveness,
+                                verifier,
+                                last_liveness_track,
+                                live_result,
+                                frames_processed,
+                            )
 
-                    if recognition.status is RecognitionStatus.MATCHED:
-                        verification = verifier.update(recognition)
-                        from src.temporal_verification import (
-                            TemporalVerificationStatus,
-                        )
+                        if recognition is None:  # pragma: no cover
+                            # Defensive only: a recognizer that answered
+                            # ``None`` authorizes nothing. Eligibility
+                            # failures no longer reach this branch — they
+                            # raise and are recovered below.
+                            pass
+                        elif recognition.status is RecognitionStatus.MATCHED:
+                            verification = verifier.update(recognition)
+                            from src.temporal_verification import (
+                                TemporalVerificationStatus,
+                            )
 
-                        if (
-                            verification.status
-                            is TemporalVerificationStatus.VERIFIED
-                        ):
-                            # P7.3 authorization gate: a temporally verified
-                            # identity is necessary but no longer sufficient
-                            # when liveness is enabled — a fresh, single-use
-                            # LIVE result from the SAME window is required, and
-                            # nothing at all reaches the attendance (or durable)
-                            # path otherwise.
-                            if liveness is not None and not (
-                                _liveness_allows_attendance(
-                                    liveness, live_result
-                                )
-                            ):
-                                print(
-                                    f"[frame {frames_processed:4d}] VERIFIED "
-                                    f"{verification.employee_id}: "
-                                    "attendance withheld (liveness)"
-                                )
-                            else:
-                                if durable_service is not None:
-                                    durable_outcome = durable_service.process(
-                                        verification
-                                    )
-                                    decision = durable_outcome.decision
-                                else:
-                                    decision = attendance.update(verification)
-                                print(
-                                    f"[frame {frames_processed:4d}] VERIFIED "
-                                    f"{verification.employee_id}: "
-                                    f"{decision.status.value}"
-                                )
                             if (
-                                durable_outcome is not None
-                                and durable_outcome.status
-                                is not DurableAttendanceStatus.NO_EVENT
+                                verification.status
+                                is TemporalVerificationStatus.VERIFIED
                             ):
+                                # P7.3 authorization gate: a temporally verified
+                                # identity is necessary but no longer sufficient
+                                # when liveness is enabled — a fresh, single-use
+                                # LIVE result from the SAME window is required, and
+                                # nothing at all reaches the attendance (or durable)
+                                # path otherwise.
+                                if liveness is not None and not (
+                                    _liveness_allows_attendance(
+                                        liveness, live_result
+                                    )
+                                ):
+                                    print(
+                                        f"[frame {frames_processed:4d}] "
+                                        f"VERIFIED {verification.employee_id}: "
+                                        "attendance withheld (liveness)"
+                                    )
+                                else:
+                                    if durable_service is not None:
+                                        durable_outcome = (
+                                            durable_service.process(verification)
+                                        )
+                                        decision = durable_outcome.decision
+                                    else:
+                                        decision = attendance.update(
+                                            verification
+                                        )
+                                    print(
+                                        f"[frame {frames_processed:4d}] "
+                                        f"VERIFIED {verification.employee_id}: "
+                                        f"{decision.status.value}"
+                                    )
+                                if (
+                                    durable_outcome is not None
+                                    and durable_outcome.status
+                                    is not DurableAttendanceStatus.NO_EVENT
+                                ):
+                                    print(
+                                        f"[frame {frames_processed:4d}] "
+                                        f"durable: "
+                                        f"{durable_outcome.status.value}"
+                                    )
+                            else:
                                 print(
-                                    f"[frame {frames_processed:4d}] durable: "
-                                    f"{durable_outcome.status.value}"
+                                    f"[frame {frames_processed:4d}] "
+                                    f"temporal: {verification.status.value}"
                                 )
-                        else:
-                            print(
-                                f"[frame {frames_processed:4d}] temporal: "
-                                f"{verification.status.value}"
+                            # Step 12 (authoritative path, as smoke mode): a
+                            # verified identity resolves an active unknown-face
+                            # episode; unresolved temporal states keep it open.
+                            _report_unknown_outcome(
+                                unknown_handler, verification, frames_processed
                             )
-                        # Step 12 (authoritative path, as smoke mode): a
-                        # verified identity resolves an active unknown-face
-                        # episode; unresolved temporal states keep it open.
-                        _report_unknown_outcome(
-                            unknown_handler, verification, frames_processed
-                        )
-                    else:
-                        # Non-matched frames interrupt the streak (the
-                        # verifier's conservative rule, unchanged).
-                        verification = verifier.update(recognition)
-                        print(
-                            f"[frame {frames_processed:4d}] recognition: "
-                            f"{recognition.status.value}"
-                        )
-                        _report_unknown_outcome(
-                            unknown_handler, verification, frames_processed
+                        else:
+                            # Non-matched frames interrupt the streak (the
+                            # verifier's conservative rule, unchanged).
+                            verification = verifier.update(recognition)
+                            print(
+                                f"[frame {frames_processed:4d}] recognition: "
+                                f"{recognition.status.value}"
+                            )
+                            _report_unknown_outcome(
+                                unknown_handler, verification, frames_processed
+                            )
+                    except EligibilityUnavailable as exc:
+                        # P7.4.13 (F-P7412-01): BOTH eligibility boundaries
+                        # land here — the recognition gate and the final
+                        # attendance/durable gate. The failed frame is
+                        # rejected with no retry, no append, no cooldown or
+                        # in-memory attendance mutation, and the session
+                        # continues with a fresh evidence requirement.
+                        eligibility_outages += 1
+                        last_liveness_track = _recover_eligibility_failure(
+                            verifier=verifier,
+                            liveness=liveness,
+                            frames_processed=frames_processed,
+                            exc=exc,
                         )
 
             if window is not None:
@@ -1242,6 +1337,13 @@ def run_live(
         if camera is not None:
             camera.release()
         cv2.destroyAllWindows()
+    if eligibility_outages:
+        print(
+            "[live-demo] eligibility outages: "
+            f"{eligibility_outages} frame(s) rejected; evidence was reset "
+            "each time and the session continued. Recovery requires a fresh "
+            "successful status lookup AND fresh temporal/liveness evidence."
+        )
     return frames_processed
 
 
@@ -1474,6 +1576,58 @@ def _record_liveness_rejection(
     )
 
 
+def _recover_eligibility_failure(
+    *,
+    verifier: object,
+    liveness: LivenessService | None,
+    frames_processed: int,
+    exc: BaseException,
+) -> None:
+    """Apply the approved mid-run eligibility failure policy to one frame.
+
+    This is the recovery half of the live loop's frame-decision handler
+    (P7.4.13, F-P7412-01) and it is used for **both** eligibility boundaries,
+    so the recovery order cannot drift between them:
+
+    1. invalidate the temporal verifier's evidence;
+    2. invalidate the liveness window's evidence;
+    3. report one sanitized operator warning.
+
+    Nothing here authorizes, retries, reads the database, or touches
+    attendance state, and only the exception *class* reaches the output — no
+    DSN, SQL, employee ID, or driver message.
+
+    Returns:
+        ``None``, the caller's ``last_liveness_track``: the pre-outage track
+        is forgotten, so a later LIVE result cannot re-attach to it and fresh
+        temporal/liveness evidence is required before the next decision.
+
+    Raises:
+        BaseException: whatever a reset raised. Failing to invalidate evidence
+        is not a recoverable condition — continuing would let a pre-outage
+        streak or LIVE result authorize a later frame — so the sanitized line
+        is printed and the error is re-raised, which ends the session through
+        the live loop's existing handler instead of running on stale evidence.
+    """
+    try:
+        verifier.reset()
+        if liveness is not None:
+            liveness.reset()
+    except Exception:
+        print(
+            f"[frame {frames_processed:4d}] eligibility unavailable and "
+            "temporal/liveness evidence could not be invalidated: terminating "
+            "the session instead of continuing with stale evidence"
+        )
+        raise
+    print(
+        f"[frame {frames_processed:4d}] eligibility unavailable: frame "
+        "rejected, temporal/liveness evidence reset, session continues "
+        f"({type(exc).__name__})"
+    )
+    return None
+
+
 def _liveness_allows_attendance(
     liveness: LivenessService,
     live_result: LivenessResult | None,
@@ -1628,6 +1782,22 @@ def flush_unknown(unknown_outcome: object, i: int) -> DemoStageOutcome:
             )
         ),
     )
+
+
+def _smoke_active_status(employee_ids: Sequence[str]) -> dict[str, bool]:
+    """In-memory active-status authority for the **smoke fixture only**.
+
+    Smoke mode is, by documented contract, device-free and database-free, so
+    it injects this deterministic double instead of a PostgreSQL authority.
+    It answers for the single fixture employee and reports every other ID as
+    unknown; it is used only by :func:`run_smoke` and never by the live path,
+    where a real authority is required and a missing one aborts startup.
+    """
+    return {
+        employee_id: True
+        for employee_id in employee_ids
+        if employee_id == SMOKE_EMPLOYEE_ID
+    }
 
 
 def _write_smoke_manifest(

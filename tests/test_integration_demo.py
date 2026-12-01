@@ -26,6 +26,23 @@ import pytest
 
 import src.integration_demo as demo_mod
 from src.config import AppSettings
+
+
+class _EligibilityDouble:
+    """Injected authoritative active-status double (no database is used).
+
+    Phase 7 P7.4.11 makes PostgreSQL the sole active-status authority and live
+    mode refuses to start without one, so live wiring tests inject this
+    in-memory authority instead of resolving a real DSN from the environment.
+    """
+
+    def __init__(self, statuses: dict[str, bool] | None = None) -> None:
+        self.statuses = dict(statuses or {})
+        self.calls: list[tuple[str, ...]] = []
+
+    def active_status(self, employee_ids):
+        self.calls.append(tuple(employee_ids))
+        return {e: self.statuses.get(e, True) for e in employee_ids}
 from src.face_detection import FaceDetection
 from src.quality import (
     FaceQuality,
@@ -250,53 +267,25 @@ class TestNoEventWithoutValidEvidence:
 
 
 class TestInactiveEmployee:
-    def test_inactive_employee_cannot_produce_any_event(
+    def test_employee_unknown_to_the_authority_cannot_produce_any_event(
         self, settings: AppSettings, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """An inactive employee's manifest excludes them from candidates.
+        """An employee the authority cannot confirm is never eligible.
 
-        The real Step 10 eligibility logic (manifest ``is_active``)
-        drops the only candidate, so recognition reports NO_CANDIDATES,
-        which is never positive temporal evidence and can never reach
-        the attendance engine as an event — end to end.
+        Phase 7 P7.4.11 makes PostgreSQL the **sole** active-status
+        authority, so the smoke fixture manifest's ``is_active`` flag no
+        longer decides eligibility (D-P7410-02/09) and the pre-P7.4.11
+        "manifest inactive" scenario is replaced by the authoritative one:
+        the injected demo authority reports the fixture identity as unknown,
+        the real recognizer excludes every candidate and honestly reports
+        ``NO_CANDIDATES``, which is never positive temporal evidence — so no
+        attendance event can exist end to end.
         """
-        import json
-
         import src.integration_demo as demo_mod
-        from src.enrollment import MANIFEST_FILENAME, safe_dir_name
 
-        def inactive_manifest(
-            app_settings: AppSettings, employee_id: str, full_name: str
-        ) -> None:
-            from src.embedding_storage import EmbeddingStorageService
-
-            manifest_dir = (
-                app_settings.employees_dir / safe_dir_name(employee_id)
-            )
-            manifest_dir.mkdir(parents=True, exist_ok=True)
-            payload = {
-                "format_version": 1,
-                "employee": {
-                    "employee_id": employee_id,
-                    "full_name": full_name,
-                    "is_active": False,
-                    "created_at": "2026-10-14T00:00:00+00:00",
-                },
-                "sample_count": 1,
-                "samples": [],
-            }
-            (manifest_dir / MANIFEST_FILENAME).write_text(
-                json.dumps(payload), encoding="utf-8"
-            )
-            EmbeddingStorageService(settings=app_settings).save(
-                employee_id, demo_mod._SMOKE_QUERY
-            )
-
-        # Point the real recognizer at an inactive identity (its vector
-        # is otherwise identical to the stub query — cosine 1.0 would
-        # match if the active gate were broken).
+        # No status for any ID: the employee is not in the directory.
         monkeypatch.setattr(
-            demo_mod, "_write_smoke_manifest", inactive_manifest
+            demo_mod, "_smoke_active_status", lambda _ids: {}
         )
         result = run_smoke(settings=settings)
         assert result.event_created is False
@@ -1041,6 +1030,11 @@ class TestLiveUnknownFaceWiring:
         attendance_calls = []
 
         class FakeAttendance:
+            # P7.4.11: the live loop always composes the attendance-boundary
+            # authority, so a double must accept the documented keyword.
+            def __init__(self, **_kwargs: object) -> None:
+                pass
+
             def update(self, verification: object) -> SimpleNamespace:
                 attendance_calls.append(verification)
                 return SimpleNamespace(status=SimpleNamespace(value="check_in"))
@@ -1052,6 +1046,7 @@ class TestLiveUnknownFaceWiring:
             config=LiveModeConfig(open_window=False),
             max_frames=5,
             monotonic=lambda: 1000.0,  # cooldown never expires mid-script
+            eligibility=_EligibilityDouble(),
         )
         assert frames_done == 5
         assert released == [True]

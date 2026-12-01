@@ -42,28 +42,41 @@ recognize`. The default ``min_similarity`` (and the optional
 production thresholds: calibration against representative positive and
 negative footage is Phase 2 work (see ARCHITECTURE.md D5 / DEVELOPMENT_STATUS.md).
 
-Employee eligibility (Step 07 authority)
-----------------------------------------
+Employee eligibility (Phase 7 P7.4.11 authority)
+-----------------------------------------------
 
-Stored candidate records are used only when the employee's published
-enrollment manifest (Step 07 ``employee.json``) exists — the very
-marker whose publication defines "enrollment exists". Eligibility is
-assembled from the **existing authoritative sources only**:
+Eligibility is assembled from the **existing authoritative sources
+only**, and active status is no longer one of the manifest's jobs:
 
 * *enrollment field* — the manifest is present (no second source of
   truth; a record without a manifest is skipped from candidates, and
   with ``require_enrollment=True`` a manifest-less *requested* ID is
   reported as unknown/invalid rather than silently enrolled);
 
-* *active field* — read **only** from the manifest ``employee``
-  serialization (Step 07 ``is_active``), trusted or overridden by an
-  injectable ``active_lookup`` dependency for deployments with a
-  different authority (none is invented here);
+* *active field* — **PostgreSQL ``employee.is_active`` only**
+  (D-P7410-01). Every candidate of **one** decision is resolved through a
+  single batch call to the injected ``active_status_lookup``, which
+  returns ``employee_id -> bool`` for the requested IDs. A requested
+  employee missing from the mapping does not exist and is ineligible; a
+  ``False`` status is ineligible regardless of the manifest
+  (D-P7410-02); a ``True`` status with a manifest saying inactive stays
+  eligible, because the manifest is not the status authority. The
+  manifest's ``is_active`` field is still *type-checked* as part of the
+  manifest integrity contract, but it never decides eligibility.
 * *manifest integrity* — untrusted input: a malformed/unknown-schema/
   contradictory manifest raises a typed error (never silently treated
   as low-similarity or excluded) unless ``allow_malformed_manifests``
   is explicitly set to ``True`` (an operator escape hatch whose
   candidates are then eligible-only by storage, not by identity).
+
+**No fallback exists.** With no ``active_status_lookup`` configured the
+recognizer refuses to decide (typed
+:class:`~src.eligibility.EligibilityUnavailable`) rather than trusting
+the manifest; when the lookup fails or exceeds its budget the entire
+decision fails closed with the same typed error — never "unknown
+person", never "no candidates", never "inactive" (D-P7410-03), and
+never a per-employee retry. Inactive and nonexistent employees are
+excluded from the candidate set rather than reported as a decision.
 
 Privacy: errors and logs carry counts, IDs (as decision inputs),
 statuses, reasons and scores only — never crops, never full vectors,
@@ -77,7 +90,7 @@ import math
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Callable, Final, Sequence
+from typing import Callable, Final, Mapping, Sequence
 
 import numpy as np
 
@@ -89,6 +102,7 @@ from src.embedding_storage import (
     EmbeddedRecordMetadata,
     StoredEmbedding,
 )
+from src.eligibility import EligibilityUnavailable
 from src.enrollment import MANIFEST_FILENAME, safe_dir_name
 from src.logging_setup import get_logger
 
@@ -102,10 +116,16 @@ __all__ = [
     "RecognitionResult",
     "CandidateScore",
     "FaceRecognitionService",
+    "ActiveStatusLookup",
     "cosine_similarity",
 ]
 
 _logger = get_logger(__name__)
+
+#: Batch authority contract: candidate IDs for **one** recognition
+#: decision in, ``employee_id -> is_active`` for the ones that exist out.
+#: One call per decision — never one call per candidate (P7.4.11 §5).
+ActiveStatusLookup = Callable[[Sequence[str]], Mapping[str, bool]]
 
 # ---------------------------------------------------------------------------
 # Errors
@@ -287,10 +307,12 @@ class FaceRecognitionService:
     1. Validate the caller's crop **shape contract** (no inference
        happens here — that belongs to the injected embedder) and
        embed it.
-    2. Assemble eligible candidates: every stored record whose
-       employee's published enrollment manifest exists (optional
-       gating by ``require_enrollment``) and whose identity passes
-       the injected ``active_lookup`` (when supplied).
+    2. Assemble eligible candidates: resolve **one** authoritative
+       active-status snapshot for every requested ID (a single
+       ``active_status_lookup`` call), then keep every stored record
+       whose employee's published enrollment manifest exists (optional
+       gating by ``require_enrollment``) and whose PostgreSQL status is
+       ``True``. Inactive and nonexistent employees are excluded.
     3. Validate each candidate record's vector (dimension equality
        with the query — never a silent zero similarity for a wrong
        dimension; a malformed record raises a typed storage error).
@@ -318,7 +340,7 @@ class FaceRecognitionService:
         storage: EmbeddingStorageService,
         config: RecognitionConfig = RECOGNITION,
         settings: AppSettings = SETTINGS,
-        active_lookup: Callable[[str], bool] | None = None,
+        active_status_lookup: ActiveStatusLookup | None = None,
         eligibility_error_policy: str = "fail_closed",
     ) -> None:
         """
@@ -335,10 +357,16 @@ class FaceRecognitionService:
                 and gating switches (validated at construction).
             settings: :class:`~src.config.AppSettings` locating
                 ``employees_dir`` (manifest-existence eligibility).
-            active_lookup: Optional override of "is this employee
-                currently active?"; receives the exact ID, must return
-                a real ``bool``. ``None`` means: trust the enrollment
-                manifest's stored ``is_active`` (Step 07 semantics).
+            active_status_lookup: The authoritative **batch** active
+                status source (PostgreSQL, via
+                :class:`~src.eligibility.EligibilityService`). Receives
+                the candidate IDs of the current decision and returns
+                ``employee_id -> bool``; values must be real booleans and
+                a missing key means "no such employee". Called **once**
+                per decision. ``None`` is not a fallback to the manifest:
+                the recognizer then refuses to decide with a typed
+                :class:`~src.eligibility.EligibilityUnavailable`
+                (D-P7410-03/08).
             eligibility_error_policy: The failure posture for malformed
                 manifests / unreadable active-status sources:
                 ``"fail_closed"`` (default — a typed error is raised
@@ -364,7 +392,15 @@ class FaceRecognitionService:
                 f"settings must be an AppSettings, got {type(settings).__name__}"
             )
         self._settings = settings
-        self._active_lookup = active_lookup
+        if active_status_lookup is not None and not callable(
+            active_status_lookup
+        ):
+            raise RecognitionInputError(
+                "active_status_lookup must be a callable taking the "
+                "candidate IDs and returning a mapping, got "
+                f"{type(active_status_lookup).__name__}"
+            )
+        self._active_status_lookup = active_status_lookup
         if eligibility_error_policy not in ("fail_closed", "skip"):
             raise RecognitionInputError(
                 "eligibility_error_policy must be 'fail_closed' or "
@@ -411,6 +447,9 @@ class FaceRecognitionService:
             ManifestIntegrityError: an eligible employee's published
                 manifest is unreadable/malformed/contradictory, under
                 the default fail-closed policy.
+            EligibilityUnavailable: no authoritative active-status source
+                is configured, or the batch lookup failed/timed out. The
+                whole decision fails closed; no candidate is authorized.
         """
         # -- 1. Crop contract (shape only; inference is the embedder's job).
         self._validate_crop_shape(face_crop)
@@ -441,11 +480,20 @@ class FaceRecognitionService:
                         f"{type(requested_id).__name__}"
                     )
 
+        # -- 3b. One authoritative active-status snapshot per decision.
+        #        Resolved before any manifest or storage read so a failed
+        #        authority rejects the whole frame instead of authorizing
+        #        a subset (D-P7410-03).
+        active_snapshot = self._resolve_active_snapshot(requested_ids)
+
         # -- 4. Eligibility (enrollment manifest presence, active status).
         candidates: list[tuple[str, StoredEmbedding]] = []
         for employee_id in requested_ids:
             try:
-                if not self._is_eligible(employee_id):
+                if not self._is_eligible(
+                    employee_id,
+                    db_active=active_snapshot.get(employee_id),
+                ):
                     continue
             except ManifestIntegrityError:
                 if self._fail_closed:
@@ -549,15 +597,84 @@ class FaceRecognitionService:
     # Eligibility (Step 07 manifest authority + optional active override)
     # ------------------------------------------------------------------
 
-    def _is_eligible(self, employee_id: str) -> bool:
+    def _resolve_active_snapshot(
+        self, requested_ids: Sequence[str]
+    ) -> dict[str, bool]:
+        """Resolve the decision's single authoritative status snapshot.
+
+        One call for the whole candidate set (P7.4.11 §7). The snapshot is
+        local to this decision and is never stored: no cross-call,
+        cross-frame, or process-wide cache exists (D-P7410-07).
+
+        Raises:
+            EligibilityUnavailable: no authority configured, or the
+                authority failed/timed out. Deliberately **not** caught
+                here — the caller's failure path must reject the frame and
+                invalidate temporal/liveness evidence (P7.4.10c).
+            ManifestIntegrityError: the authority returned something that
+                is not a mapping of real booleans — an unusable answer is
+                never interpreted by truthiness.
+        """
+        if not requested_ids:
+            # Nothing to authorize: no authority round trip is warranted.
+            return {}
+        if self._active_status_lookup is None:
+            _logger.error(
+                "recognition refused: no authoritative active-status "
+                "source is configured"
+            )
+            raise EligibilityUnavailable(
+                "no authoritative employee active-status source is "
+                "configured; recognition refuses to decide rather than "
+                "fall back to the enrollment manifest"
+            )
+        resolved = self._active_status_lookup(tuple(requested_ids))
+        if not isinstance(resolved, Mapping):
+            raise ManifestIntegrityError(
+                "active_status_lookup returned "
+                f"{type(resolved).__name__}, expected a mapping"
+            )
+        snapshot: dict[str, bool] = {}
+        for employee_id, is_active in resolved.items():
+            if not isinstance(employee_id, str) or not employee_id:
+                raise ManifestIntegrityError(
+                    "active_status_lookup returned a non-string key; "
+                    "refusing to interpret the snapshot"
+                )
+            if not isinstance(is_active, bool):
+                raise ManifestIntegrityError(
+                    f"employee {employee_id!r}: active_status_lookup "
+                    f"returned {type(is_active).__name__}, expected bool"
+                )
+            snapshot[employee_id] = is_active
+        return snapshot
+
+    def _is_eligible(
+        self, employee_id: str, *, db_active: bool | None
+    ) -> bool:
         """Whether one stored record may compete in this decision.
 
-        Reads the *existing published enrollment manifest* (Step 07)
-        — storage's own ID-encode is reused so the two subsystems
-        agree byte-exactly. Manifest content is untrusted: schema and
-        field types are validated, and any contradiction raises
-        :class:`ManifestIntegrityError` under the fail-closed policy.
+        Active status comes **only** from the PostgreSQL snapshot
+        (D-P7410-01/02): ``True`` is required, so ``False`` (inactive) and
+        ``None`` (no such employee) are both ineligible before any
+        manifest work happens.
+
+        When PostgreSQL says active, the *existing published enrollment
+        manifest* (Step 07) is still validated — storage's own ID-encode
+        is reused so the two subsystems agree byte-exactly. Manifest
+        content is untrusted: schema and field types are validated, and
+        any contradiction raises :class:`ManifestIntegrityError` under the
+        fail-closed policy. The manifest's ``is_active`` is type-checked
+        for integrity and then **ignored** for eligibility, because the
+        manifest is not the current-status authority (D-P7410-09).
         """
+        if db_active is not True:
+            _logger.debug(
+                "candidate %s skipped: not active per the authoritative "
+                "database status",
+                employee_id,
+            )
+            return False
         manifest_path = (
             self._settings.employees_dir
             / safe_dir_name(employee_id)
@@ -571,8 +688,9 @@ class FaceRecognitionService:
                 )
                 return False
             # require_enrollment=False: manifest-free storage records
-            # stay eligible (operator escape hatch, documented).
-            return self._resolved_active(employee_id, manifest_present=False)
+            # stay eligible (operator escape hatch, documented) — the
+            # database status already authorized the identity.
+            return True
         try:
             payload = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -615,38 +733,15 @@ class FaceRecognitionService:
                 f"{stored_id!r}; identity contradiction — refusing to "
                 "recognize against this record"
             )
+        # Integrity only: the field must still be a bool so a corrupt
+        # manifest is never silently accepted. Its *value* decides
+        # nothing — PostgreSQL owns current status (D-P7410-02/09).
         active = employee_section.get("is_active")
         if not isinstance(active, bool):
             raise ManifestIntegrityError(
                 f"employee {employee_id!r}: manifest 'is_active' must be "
                 "a bool"
             )
-        return self._resolved_active(
-            employee_id, manifest_present=True, manifest_active=active
-        )
-
-    def _resolved_active(
-        self,
-        employee_id: str,
-        *,
-        manifest_present: bool,
-        manifest_active: bool | None = None,
-    ) -> bool:
-        """Resolve the active gate (manifest value or injectable override)."""
-        if self._active_lookup is not None:
-            result = self._active_lookup(employee_id)
-            if not isinstance(result, bool):
-                raise ManifestIntegrityError(
-                    f"employee {employee_id!r}: active_lookup returned "
-                    f"{type(result).__name__}, expected bool"
-                )
-            return result
-        if manifest_present and manifest_active is False:
-            _logger.debug(
-                "candidate %s skipped: employee inactive per manifest",
-                employee_id,
-            )
-            return False
         return True
 
     # ------------------------------------------------------------------

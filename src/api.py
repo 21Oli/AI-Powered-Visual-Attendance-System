@@ -694,6 +694,23 @@ def _record_unexpected_failure(
             AuditReasonCode.DATABASE_UNAVAILABLE, status=503
         )
         return None
+    from src.eligibility import EligibilityUnavailable
+
+    if isinstance(exc, EligibilityUnavailable):
+        # The check-out mutation boundary asks the authoritative eligibility
+        # source immediately before the append (P7.4.13), so its outage is a
+        # failure of a read that ran *before* any mutation: nothing was
+        # applied, and the caller gets the same sanitized availability answer
+        # as an unreachable database rather than a 500 programming-error
+        # shape. The envelope carries a code and a fixed message only.
+        record.not_applied(
+            AuditReasonCode.DATABASE_UNAVAILABLE, status=503
+        )
+        return _error_json(
+            503,
+            DATABASE_UNAVAILABLE_CODE,
+            DATABASE_OUTCOME_UNKNOWN_MESSAGE,
+        )
     database_shaped = _looks_like_database_failure(exc)
     record.unknown(
         AuditReasonCode.DATABASE_OUTCOME_UNKNOWN,

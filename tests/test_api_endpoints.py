@@ -162,7 +162,17 @@ def api(tmp_path: Path):
     app = create_app(
         settings,
         employee_service=EmployeeQueryService(repository),
-        attendance_service=AttendanceQueryService(store),
+        attendance_service=AttendanceQueryService(
+            store,
+            # P7.4.13: the check-out mutation boundary asks the authoritative
+            # active-status source; this fixture answers from the same
+            # in-memory rows the employee repository serves.
+            active_status=lambda ids: {
+                key: repository.rows[key].is_active
+                for key in ids
+                if key in repository.rows
+            },
+        ),
         principal_resolver=lambda request: _TEST_PRINCIPAL,
     )
     with _serve(app) as base:

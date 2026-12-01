@@ -190,7 +190,10 @@ class TestTrustBoundary:
         assert h.tracked_employee_count() == 0
 
     def test_inactive_rejected_with_authoritative_hook(self, clocks) -> None:
-        h = engine(clocks, active_lookup=lambda emp: emp != "IDLE-1")
+        h = engine(
+            clocks,
+            active_status=lambda ids: {i: (i != "IDLE-1") for i in ids},
+        )
         h.update(verified("ACTIVE"))  # gate passes for active
         clocks.advance()
         decision = h.update(verified("IDLE-1"))
@@ -440,7 +443,7 @@ class TestClockReliability:
         with pytest.raises(AttendanceInputError):
             AttendanceEngine(event_id_factory=True)
         with pytest.raises(AttendanceInputError):
-            AttendanceEngine(active_lookup="bools-only")
+            AttendanceEngine(active_status="bools-only")
 
 
 class TestBoundedStateAndHygiene:
@@ -760,7 +763,10 @@ class TestP26OpenSessionPolicy:
         assert decision.event is None
 
     def test_inactive_employee_checkout_rejected_like_checkin(self, clocks) -> None:
-        h = engine(clocks, active_lookup=lambda emp: emp != "IDLE-1")
+        h = engine(
+            clocks,
+            active_status=lambda ids: {i: (i != "IDLE-1") for i in ids},
+        )
         decision = checkout(h, "IDLE-1")
         assert decision.status is AttendanceDecisionStatus.INACTIVE_EMPLOYEE
         assert decision.event is None
