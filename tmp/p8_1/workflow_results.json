@@ -1,0 +1,63 @@
+[
+  {
+    "workflow": 1,
+    "classification": "EXECUTED AND PASSED",
+    "summary": "enrollment -> manifest/samples -> embedding save/load -> recognition match",
+    "enrollment_status": "completed",
+    "samples_stored": 3,
+    "manifest_present": true,
+    "stored_dimension": 8,
+    "recognition_status": "matched",
+    "recognition_employee": "SYN-0001",
+    "quality_stage": "real FaceQualityAssessor on synthetic textured frame",
+    "detection_stage": "scripted detector double (no YuNet model)",
+    "embedding_stage": "stub embedder double (no SFace model)"
+  },
+  {
+    "workflow": 2,
+    "classification": "EXECUTED AND PASSED",
+    "summary": "recognized identity propagates; inactive excluded; unknown rejected; unavailable authority fails closed",
+    "eligible_status": "matched",
+    "ineligible_status": "no_candidates",
+    "unknown_status": "unknown",
+    "eligibility_unavailable_raised": true,
+    "lookup_calls_across_two_decisions": 2
+  },
+  {
+    "workflow": 3,
+    "classification": "EXECUTED AND PASSED",
+    "summary": "eligible identity persisted once; inactive identity cannot reach storage; duplicate suppressed",
+    "eligible_outcome_status": "persisted",
+    "persisted_records": 1,
+    "ineligible_decision": "inactive_employee",
+    "repeat_decision": "suppressed",
+    "journal": "C:\\Users\\olibe\\Desktop\\AI-Powered-Visual-Attendance-System\\tmp\\p8_1\\p8_1_aubv8m7p\\w3\\data\\attendance\\events.jsonl",
+    "event_schema_keys": [
+      "employee_id",
+      "event_id",
+      "event_type",
+      "occurred_at"
+    ]
+  },
+  {
+    "workflow": 4,
+    "classification": "EXECUTED AND PASSED",
+    "summary": "attendance mutation intent+result chained in audit journal; corrupt journal refuses writes fail-closed",
+    "audit_records": 2,
+    "chain_linkage_verified": true,
+    "intent_outcome": "uncertain",
+    "result_outcome": "success",
+    "corrupt_journal_refusal": "AuditJournalCorruptError",
+    "corrupt_journal_bytes_unchanged": true,
+    "journal_path": "C:\\Users\\olibe\\Desktop\\AI-Powered-Visual-Attendance-System\\tmp\\p8_1\\p8_1_aubv8m7p\\w4\\audit\\audit.jsonl"
+  },
+  {
+    "workflow": 8,
+    "classification": "EXECUTED AND PASSED",
+    "summary": "journal corruption fails closed before processing; append failure is unconfirmed (not success); corrupt embedding raises typed error",
+    "startup_refusal": "CorruptAttendanceJournalError",
+    "append_failure_status": "persistence_unconfirmed",
+    "corrupt_embedding_error": "CorruptEmbeddingRecordError",
+    "corrupt_record_excluded_from_listing": true
+  }
+]
