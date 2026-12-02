@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="5.016" timestamp="2026-12-02T15:52:56.171074+03:00" hostname="DESKTOP-EJT27SF"><testcase classname="" name="tests.test_password" time="0.000"><error message="collection failure">ImportError while importing test module 'C:\Users\olibe\Desktop\AI-Powered-Visual-Attendance-System\tests\test_password.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\..\AppData\Local\Python\pythoncore-3.14-64\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_password.py:13: in &lt;module&gt;
+    from argon2 import PasswordHasher as Argon2Hasher
+E   ModuleNotFoundError: No module named 'argon2'</error></testcase></testsuite></testsuites>
