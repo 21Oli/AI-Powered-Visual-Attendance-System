@@ -1,0 +1,678 @@
+{
+  "all_placeholder_like": false,
+  "matches": 79,
+  "rows": [
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": true,
+      "password_length": 8,
+      "path": ".env.example",
+      "target": "HOST:PORT/DBNAME",
+      "user": "USER"
+    },
+    {
+      "password_has_template_marker": true,
+      "password_is_placeholder_word": true,
+      "password_length": 9,
+      "path": ".env.example",
+      "target": "127.0.0.1:5432/attendance",
+      "user": "attendance_app"
+    },
+    {
+      "password_has_template_marker": true,
+      "password_is_placeholder_word": true,
+      "password_length": 9,
+      "path": ".env.example",
+      "target": "127.0.0.1:5432/visual_attendance_tier2_test",
+      "user": "attendance_tier2_runtime"
+    },
+    {
+      "password_has_template_marker": true,
+      "password_is_placeholder_word": true,
+      "password_length": 9,
+      "path": ".env.example",
+      "target": "db:5432/attendance",
+      "user": "attendance_app"
+    },
+    {
+      "password_has_template_marker": true,
+      "password_is_placeholder_word": true,
+      "password_length": 9,
+      "path": ".env.example",
+      "target": "db:5432/visual_attendance_tier2_test",
+      "user": "attendance_tier2_runtime"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "docs/PHASE7_4_15_OPEN_FINDINGS_DISPOSITION_REPORT.md",
+      "target": "localhost:5432/attendance",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 13,
+      "path": "tests/test_api.py",
+      "target": "10.0.0.9:5432/secretdb",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 10,
+      "path": "tests/test_api_physical_gate.py",
+      "target": "localhost:5432/attendance",
+      "user": "app_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 11,
+      "path": "tests/test_api_physical_gate.py",
+      "target": "127.0.0.1:5432/attendance_test",
+      "user": "tester"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 10,
+      "path": "tests/test_api_startup_gate.py",
+      "target": "localhost:5432/attendance",
+      "user": "app_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 11,
+      "path": "tests/test_api_startup_gate.py",
+      "target": "127.0.0.1:5432/attendance_test",
+      "user": "tester"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 13,
+      "path": "tests/test_audit_exclusion.py",
+      "target": "sentinel-host:5432/sentinel-db",
+      "user": "sentinel-user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_config.py",
+      "target": "127.0.0.1:5432/attendance",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_config.py",
+      "target": "127.0.0.1:5433/attendance_test",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 13,
+      "path": "tests/test_db.py",
+      "target": "127.0.0.1:5433/attendance_test",
+      "user": "db_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": true,
+      "password_length": 6,
+      "path": "tests/test_db.py",
+      "target": "localhost:5432/attendance",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_db.py",
+      "target": "localhost:5432/attendance",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_db.py",
+      "target": "localhost:5432/attendance",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_db.py",
+      "target": "localhost:5432/attendance",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": true,
+      "password_length": 6,
+      "path": "tests/test_db.py",
+      "target": "localhost:5432/attendance",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 12,
+      "path": "tests/test_db.py",
+      "target": "[::1/db",
+      "user": "user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 11,
+      "path": "tests/test_db_employee_repository.py",
+      "target": "db.example:5432/attendance",
+      "user": "owner"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 12,
+      "path": "tests/test_db_migrate_executor.py",
+      "target": "localhost:5432/migration_db",
+      "user": "tester"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 12,
+      "path": "tests/test_db_migrate_executor_catalog.py",
+      "target": "localhost:5432/attendance",
+      "user": "app_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 10,
+      "path": "tests/test_db_schema_catalog.py",
+      "target": "dbhost:5432/attendance",
+      "user": "app_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": true,
+      "password_length": 2,
+      "path": "tests/test_db_target.py",
+      "target": "localhost:5432/app",
+      "user": "alice"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 5,
+      "path": "tests/test_db_target.py",
+      "target": "127.0.0.1:5432/app",
+      "user": "bob"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": true,
+      "password_length": 6,
+      "path": "tests/test_db_target.py",
+      "target": "localhost/app",
+      "user": "a"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 9,
+      "path": "tests/test_db_target.py",
+      "target": "localhost/app",
+      "user": "b"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_db_target.py",
+      "target": "localhost/app",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_db_target.py",
+      "target": "localhost/other",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_db_target.py",
+      "target": "localhost:5432/app",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_db_target.py",
+      "target": "127.0.0.1/app",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_db_target.py",
+      "target": "localhost/app",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_db_target.py",
+      "target": "[::1/app",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 11,
+      "path": "tests/test_eligibility_bounded_execution.py",
+      "target": "10.0.0.5/db",
+      "user": "admin"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 11,
+      "path": "tests/test_eligibility_service.py",
+      "target": "10.0.0.5/db",
+      "user": "admin"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 11,
+      "path": "tests/test_live_eligibility_boundary_recovery.py",
+      "target": "10.0.0.5/db",
+      "user": "admin"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 11,
+      "path": "tests/test_live_eligibility_wiring.py",
+      "target": "10.0.0.5/db",
+      "user": "admin"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 12,
+      "path": "tests/test_negative_schema_scenarios.py",
+      "target": "localhost:5432/attendance",
+      "user": "app_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 12,
+      "path": "tests/test_negative_schema_scenarios.py",
+      "target": "localhost:5432/attendance_test",
+      "user": "app_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 17,
+      "path": "tests/test_provision_negative_schema_cases.py",
+      "target": "example.invalid/never",
+      "user": "sentinel"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 17,
+      "path": "tests/test_provision_negative_schema_cases.py",
+      "target": "example.invalid/never",
+      "user": "sentinel"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_provision_negative_schema_cases.py",
+      "target": "localhost:5432/visual_attendance_negative_n00",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_provision_negative_schema_cases.py",
+      "target": "localhost:5432/attendance",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_provision_negative_schema_cases.py",
+      "target": "localhost:5432/attendance",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_provision_negative_schema_cases.py",
+      "target": "localhost/visual_attendance_negative_n00",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 13,
+      "path": "tests/test_provision_negative_schema_cases.py",
+      "target": "localhost:5432/visual_attendance_negative_n00",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 13,
+      "path": "tests/test_provision_negative_schema_cases.py",
+      "target": "127.0.0.1:5432/{_N00_NAME}",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": true,
+      "password_length": 2,
+      "path": "tests/test_provision_negative_schema_cases.py",
+      "target": "localhost:5432/attendance",
+      "user": "sentinel"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_provision_negative_schema_cases.py",
+      "target": "localhost:5432/attendance",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 13,
+      "path": "tests/test_request_context.py",
+      "target": "10.0.0.9:5432/secretdb",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 10,
+      "path": "tests/test_run_migrations_cli.py",
+      "target": "localhost:5432/attendance_app",
+      "user": "app_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 12,
+      "path": "tests/test_run_migrations_cli.py",
+      "target": "localhost:5432/visual_attendance_tier2_test",
+      "user": "tier2_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_run_migrations_cli.py",
+      "target": "[::1/app",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_run_migrations_cli.py",
+      "target": "localhost:5432/visual_attendance_tier2_test",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_run_migrations_cli.py",
+      "target": "127.0.0.1/app_db",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_run_migrations_cli.py",
+      "target": "localhost:5432/app_db",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": true,
+      "password_length": 2,
+      "path": "tests/test_s8_verification.py",
+      "target": "localhost:5432/attendance",
+      "user": "user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": true,
+      "password_length": 2,
+      "path": "tests/test_s8_verification.py",
+      "target": "localhost:5432/other",
+      "user": "user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": true,
+      "password_length": 2,
+      "path": "tests/test_s8_verification.py",
+      "target": "localhost:5432/attendance_test",
+      "user": "user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 4,
+      "path": "tests/test_s8_verification.py",
+      "target": "127.0.0.1/attendance",
+      "user": "someone"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 10,
+      "path": "tests/test_startup_retry.py",
+      "target": "localhost:5432/attendance",
+      "user": "app_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 11,
+      "path": "tests/test_startup_retry.py",
+      "target": "127.0.0.1:5432/attendance_test",
+      "user": "tester"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 10,
+      "path": "tests/test_startup_schema.py",
+      "target": "localhost:5432/attendance",
+      "user": "app_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 11,
+      "path": "tests/test_startup_schema.py",
+      "target": "127.0.0.1:5432/attendance_test",
+      "user": "tester"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 5,
+      "path": "tests/test_startup_schema.py",
+      "target": "localhost:5432/attendance",
+      "user": "other"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 5,
+      "path": "tests/test_startup_schema.py",
+      "target": "127.0.0.1/attendance",
+      "user": "other"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 5,
+      "path": "tests/test_startup_schema.py",
+      "target": "[::1]:5432/attendance",
+      "user": "other"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 5,
+      "path": "tests/test_startup_schema.py",
+      "target": "127.0.0.1:5432/attendance",
+      "user": "other"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 20,
+      "path": "tests/test_test_database_guard.py",
+      "target": "127.0.0.1:5432/attendance_app",
+      "user": "db_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 20,
+      "path": "tests/test_test_database_guard.py",
+      "target": "127.0.0.1:5432/attendance_test",
+      "user": "db_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": true,
+      "password_length": 2,
+      "path": "tests/test_test_database_guard.py",
+      "target": "localhost:5432/attendance_app",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": true,
+      "password_length": 2,
+      "path": "tests/test_test_database_guard.py",
+      "target": "127.0.0.1/attendance_app",
+      "user": "db_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_test_database_guard.py",
+      "target": "10.0.0.5:5432/attendance_app",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_test_database_guard.py",
+      "target": "10.0.0.5:5432/attendance_app?hostaddr=10.0.0.5",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tests/test_test_database_guard.py",
+      "target": "127.0.0.1:5432/attendance_test",
+      "user": "u"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 12,
+      "path": "tests/test_tier2_catalog_inventory.py",
+      "target": "localhost:5432/visual_attendance_tier2_test",
+      "user": "tier2_user"
+    },
+    {
+      "password_has_template_marker": false,
+      "password_is_placeholder_word": false,
+      "password_length": 1,
+      "path": "tmp/cp6b-activation/CP6-Authenticated-Lifecycle-Resume-report.md",
+      "target": "localhost:5432/attendance`",
+      "user": "u"
+    }
+  ],
+  "targets": [
+    "10.0.0.5/db",
+    "10.0.0.5:5432/attendance_app",
+    "10.0.0.5:5432/attendance_app?hostaddr=10.0.0.5",
+    "10.0.0.9:5432/secretdb",
+    "127.0.0.1/app",
+    "127.0.0.1/app_db",
+    "127.0.0.1/attendance",
+    "127.0.0.1/attendance_app",
+    "127.0.0.1:5432/app",
+    "127.0.0.1:5432/attendance",
+    "127.0.0.1:5432/attendance_app",
+    "127.0.0.1:5432/attendance_test",
+    "127.0.0.1:5432/visual_attendance_tier2_test",
+    "127.0.0.1:5432/{_N00_NAME}",
+    "127.0.0.1:5433/attendance_test",
+    "HOST:PORT/DBNAME",
+    "[::1/app",
+    "[::1/db",
+    "[::1]:5432/attendance",
+    "db.example:5432/attendance",
+    "db:5432/attendance",
+    "db:5432/visual_attendance_tier2_test",
+    "dbhost:5432/attendance",
+    "example.invalid/never",
+    "localhost/app",
+    "localhost/other",
+    "localhost/visual_attendance_negative_n00",
+    "localhost:5432/app",
+    "localhost:5432/app_db",
+    "localhost:5432/attendance",
+    "localhost:5432/attendance_app",
+    "localhost:5432/attendance_test",
+    "localhost:5432/attendance`",
+    "localhost:5432/migration_db",
+    "localhost:5432/other",
+    "localhost:5432/visual_attendance_negative_n00",
+    "localhost:5432/visual_attendance_tier2_test",
+    "sentinel-host:5432/sentinel-db"
+  ]
+}

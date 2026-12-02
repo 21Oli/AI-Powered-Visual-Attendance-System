@@ -1,0 +1,13 @@
+{
+  "expected": true,
+  "results": {
+    "default": {
+      "loaded": true,
+      "sentinel": "loaded_from_ancestor"
+    },
+    "disabled": {
+      "loaded": false,
+      "sentinel": null
+    }
+  }
+}

@@ -1,0 +1,156 @@
+{
+  "attendance_journal": "synthetic\\data\\attendance\\events.jsonl",
+  "attendance_records": 4,
+  "audit_final_hash": "6b759b28c92b5e4d8afaddc1ea36b50045af3d6c740964c5c21643f32b80dd0b",
+  "audit_final_manifest_hash": "c8dad3f51ab7d4c2ae8464264e7aff0b7389aaad4b17a7b48da53d3d97e7fb77",
+  "audit_journal": "synthetic\\audit\\audit.jsonl",
+  "audit_manifest_entries": 1,
+  "audit_records": 5,
+  "audit_segments": [
+    "2026-12-001",
+    "2026-12-002"
+  ],
+  "checks": [
+    {
+      "check": "attendance append-only prefix preserved across 3 appends",
+      "detail": "bytes=472",
+      "passed": true
+    },
+    {
+      "check": "attendance journal exists with 3 newline-terminated lines",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "attendance load returns the 3 events in append order",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "journal-backed open-session lookup follows latest event",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "torn tail excluded and reported (incomplete_trailing_record)",
+      "detail": "events=3",
+      "passed": true
+    },
+    {
+      "check": "append after torn tail repairs the fragment and keeps 4 valid records",
+      "detail": "events=4 lines=4",
+      "passed": true
+    },
+    {
+      "check": "corrupt attendance record refused with typed error",
+      "detail": "CorruptAttendanceJournalError line=None",
+      "passed": true
+    },
+    {
+      "check": "fresh audit writer is READY",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "3 synthetic audit records appended",
+      "detail": "last_sequence=3",
+      "passed": true
+    },
+    {
+      "check": "audit chain verifies before rotation",
+      "detail": "records=3 segments=('2026-12-001',)",
+      "passed": true
+    },
+    {
+      "check": "audit_verify CLI exit 0 before rotation",
+      "detail": "exit=0",
+      "passed": true
+    },
+    {
+      "check": "audit_rotate --dry-run verifies preconditions and changes nothing",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "F-P83-01 first rotation on a fresh installation fails: no archive/ directory is created by the writer or the CLI",
+      "detail": {
+        "detail": "Audit operation: FAIL | Category: UNAVAILABLE | Detail: the audit installation is unavailable",
+        "exit": 2
+      },
+      "passed": true
+    },
+    {
+      "check": "failed rotation left the active journal intact and wrote no manifest",
+      "detail": "bytes=1638",
+      "passed": true
+    },
+    {
+      "check": "audit_rotate seals the active segment once archive/ exists (real CLI)",
+      "detail": [
+        "Audit rotation: SEALED",
+        "Segment: 2026-12-001"
+      ],
+      "passed": true
+    },
+    {
+      "check": "sealed archive exists and active journal recreated empty",
+      "detail": [
+        "audit-1-3.jsonl"
+      ],
+      "passed": true
+    },
+    {
+      "check": "manifest authority: verification reports the sealed segment",
+      "detail": "manifest=1 archived=1",
+      "passed": true
+    },
+    {
+      "check": "writer adopts sealed history and continues at sequence 4",
+      "detail": "last_sequence=3 segment=None",
+      "passed": true
+    },
+    {
+      "check": "global sequence continuous across segments; second segment verified",
+      "detail": "records=5 segments=('2026-12-001', '2026-12-002')",
+      "passed": true
+    },
+    {
+      "check": "segment ids follow the YYYY-MM-NNN allocation form",
+      "detail": [
+        "2026-12-001",
+        "2026-12-002"
+      ],
+      "passed": true
+    },
+    {
+      "check": "audit_verify CLI exit 0 after rotation and continuation",
+      "detail": "exit=0",
+      "passed": true
+    },
+    {
+      "check": "unwritable audit location refused with AuditJournalUnavailableError",
+      "detail": "AuditJournalUnavailableError",
+      "passed": true
+    },
+    {
+      "check": "stale writer refuses to append after journal changed under it",
+      "detail": "AuditJournalContendedError state=POISONED",
+      "passed": true
+    },
+    {
+      "check": "missing declared archive fails verification (exit 1, ARCHIVE_MISSING)",
+      "detail": "exit=1",
+      "passed": true
+    },
+    {
+      "check": "tampered archived digest fails SHA-256 chain verification (exit 1)",
+      "detail": "exit=1 category=['Category: ARCHIVE_HASH_MISMATCH']",
+      "passed": true
+    }
+  ],
+  "finding_f_p83_01": {
+    "first_rotation_exit": 2,
+    "first_rotation_output": "Audit operation: FAIL | Category: UNAVAILABLE | Detail: the audit installation is unavailable",
+    "workaround": "create <audit>/archive before the first rotation"
+  }
+}

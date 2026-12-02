@@ -1,0 +1,124 @@
+{
+  "backup_files": 5,
+  "backup_inventory_sha256": "9486f3ced62830cedd84e26751139150c1ce98800c4807c3f4d41a9dfcc054eb",
+  "checks": [
+    {
+      "check": "F2 backup contains attendance journal, manifest and active journal",
+      "detail": [
+        "audit/.rotation.lock",
+        "audit/archive/audit-1-3.jsonl",
+        "audit/audit.jsonl",
+        "audit/manifest.jsonl",
+        "data/attendance/events.jsonl"
+      ],
+      "passed": true
+    },
+    {
+      "check": "F3 backed-up audit installation still verifies (manifest relation intact)",
+      "detail": {
+        "records": 5,
+        "segments": [
+          "2026-12-001",
+          "2026-12-002"
+        ]
+      },
+      "passed": true
+    },
+    {
+      "check": "F4 recovery destination was empty before restore",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "F5 recovered file hashes and sizes equal the backup inventory",
+      "detail": {
+        "files": 5
+      },
+      "passed": true
+    },
+    {
+      "check": "F6 audit_verify on recovered installation exits 0 (PASS)",
+      "detail": {
+        "exit": 0,
+        "lines": [
+          "Audit journal verification: PASS",
+          "Journal: C:\\Users\\olibe\\Desktop\\AI-Powered-Visual-Attendance-System\\tmp\\p8_3\\recovery\\restored\\audit\\audit.jsonl",
+          "Manifest entries: 1",
+          "Archived segments: 1"
+        ]
+      },
+      "passed": true
+    },
+    {
+      "check": "F7 recovered global sequence and record count match the source",
+      "detail": {
+        "last_sequence": 5,
+        "records": 5
+      },
+      "passed": true
+    },
+    {
+      "check": "F8 recovered manifest consistency (entries, seals, final hash)",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "F9 sealed archive bytes unchanged (append-only history not rewritten)",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "G2 recovered attendance journal loads all records",
+      "detail": [
+        "synth-event-0001",
+        "synth-event-0002",
+        "synth-event-0003",
+        "synth-event-0004"
+      ],
+      "passed": true
+    },
+    {
+      "check": "G3 recovered attendance event types/order preserved",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "G5 subsequent attendance write succeeds and remains append-only",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "G5 subsequent audit write continues the recovered chain",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "G6 original synthetic fixture bytes unchanged by backup/recovery",
+      "detail": {
+        "files": 5
+      },
+      "passed": true
+    },
+    {
+      "check": "G7 truncated trailing fragment is reported, not silently dropped",
+      "detail": "events=3",
+      "passed": true
+    },
+    {
+      "check": "G7b mid-file corruption in recovered journal is refused (fail closed)",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "G7b recovered audit with missing archive fails verification (exit 1)",
+      "detail": {
+        "category": [
+          "Category: ARCHIVE_MISSING"
+        ],
+        "exit": 1
+      },
+      "passed": true
+    }
+  ],
+  "recovered_records": 5
+}

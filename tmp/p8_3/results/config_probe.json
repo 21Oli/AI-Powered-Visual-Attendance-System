@@ -1,0 +1,345 @@
+[
+  {
+    "case": "defaults_clean",
+    "description": "defaults: development loopback, no DSNs, dev origin",
+    "exit_code": 0,
+    "expected": "ok",
+    "passed": true,
+    "result": {
+      "api_host": "127.0.0.1",
+      "api_port": 8000,
+      "app_env": "development",
+      "attendance_env_keys": [],
+      "case": "defaults_clean",
+      "cookie_secure": false,
+      "data_dir": "C:\\Users\\olibe\\Desktop\\AI-Powered-Visual-Attendance-System\\tmp\\p8_3\\snapshot\\data",
+      "data_dir_under_cwd": true,
+      "database_url_present": false,
+      "debug": false,
+      "ok": true,
+      "test_database_url_present": false,
+      "trusted_origins": [
+        "http://localhost:3000"
+      ]
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"defaults_clean\", \"ok\": true, \"app_env\": \"development\", \"debug\": false, \"api_host\": \"127.0.0.1\", \"api_port\": 8000, \"database_url_present\": false, \"test_database_url_present\": false, \"trusted_origins\": [\"http://localhost:3000\"], \"cookie_secure\": false, \"data_dir\": \"C:\\\\Users\\\\olibe\\\\Desktop\\\\AI-Powered-Visual-Attendance-System\\\\tmp\\\\p8_3\\\\snapshot\\\\data\", \"data_dir_under_cwd\": true, \"attendance_env_keys\": []}"
+  },
+  {
+    "case": "production_defaults",
+    "description": "production: Secure cookie, empty origins (fail closed)",
+    "exit_code": 0,
+    "expected": "ok",
+    "passed": true,
+    "result": {
+      "api_host": "127.0.0.1",
+      "api_port": 8000,
+      "app_env": "production",
+      "attendance_env_keys": [
+        "APP_ENV"
+      ],
+      "case": "production_defaults",
+      "cookie_secure": true,
+      "data_dir": "C:\\Users\\olibe\\Desktop\\AI-Powered-Visual-Attendance-System\\tmp\\p8_3\\snapshot\\data",
+      "data_dir_under_cwd": true,
+      "database_url_present": false,
+      "debug": false,
+      "ok": true,
+      "test_database_url_present": false,
+      "trusted_origins": []
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"production_defaults\", \"ok\": true, \"app_env\": \"production\", \"debug\": false, \"api_host\": \"127.0.0.1\", \"api_port\": 8000, \"database_url_present\": false, \"test_database_url_present\": false, \"trusted_origins\": [], \"cookie_secure\": true, \"data_dir\": \"C:\\\\Users\\\\olibe\\\\Desktop\\\\AI-Powered-Visual-Attendance-System\\\\tmp\\\\p8_3\\\\snapshot\\\\data\", \"data_dir_under_cwd\": true, \"attendance_env_keys\": [\"APP_ENV\"]}"
+  },
+  {
+    "case": "invalid_app_env",
+    "description": "invalid APP_ENV rejected",
+    "exit_code": 0,
+    "expected": "refused",
+    "passed": true,
+    "result": {
+      "case": "invalid_app_env",
+      "error_message": "Invalid APP_ENV 'prod': expected one of development, testing, staging, production",
+      "error_type": "ConfigError",
+      "ok": false
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"invalid_app_env\", \"ok\": false, \"error_type\": \"ConfigError\", \"error_message\": \"Invalid APP_ENV 'prod': expected one of development, testing, staging, production\"}"
+  },
+  {
+    "case": "invalid_debug",
+    "description": "invalid strict boolean rejected",
+    "exit_code": 0,
+    "expected": "refused",
+    "passed": true,
+    "result": {
+      "case": "invalid_debug",
+      "error_message": "Invalid boolean value 'maybe': expected one of 1/true/yes/on or 0/false/no/off",
+      "error_type": "ConfigError",
+      "ok": false
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"invalid_debug\", \"ok\": false, \"error_type\": \"ConfigError\", \"error_message\": \"Invalid boolean value 'maybe': expected one of 1/true/yes/on or 0/false/no/off\"}"
+  },
+  {
+    "case": "invalid_port_text",
+    "description": "non-integer port rejected",
+    "exit_code": 0,
+    "expected": "refused",
+    "passed": true,
+    "result": {
+      "case": "invalid_port_text",
+      "error_message": "Invalid API_PORT 'abc': expected an ASCII integer port number",
+      "error_type": "ConfigError",
+      "ok": false
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"invalid_port_text\", \"ok\": false, \"error_type\": \"ConfigError\", \"error_message\": \"Invalid API_PORT 'abc': expected an ASCII integer port number\"}"
+  },
+  {
+    "case": "invalid_port_range",
+    "description": "out-of-range port rejected",
+    "exit_code": 0,
+    "expected": "refused",
+    "passed": true,
+    "result": {
+      "case": "invalid_port_range",
+      "error_message": "api_port 70000 is outside the valid range [1, 65535]",
+      "error_type": "ConfigError",
+      "ok": false
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"invalid_port_range\", \"ok\": false, \"error_type\": \"ConfigError\", \"error_message\": \"api_port 70000 is outside the valid range [1, 65535]\"}"
+  },
+  {
+    "case": "non_loopback_rejected",
+    "description": "non-loopback bind rejected by default",
+    "exit_code": 0,
+    "expected": "refused",
+    "passed": true,
+    "result": {
+      "case": "non_loopback_rejected",
+      "error_message": "Invalid API_HOST '0.0.0.0': non-loopback binding is forbidden in Phase 3 (use 127.0.0.0/8, ::1, or localhost)",
+      "error_type": "ConfigError",
+      "ok": false
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"non_loopback_rejected\", \"ok\": false, \"error_type\": \"ConfigError\", \"error_message\": \"Invalid API_HOST '0.0.0.0': non-loopback binding is forbidden in Phase 3 (use 127.0.0.0/8, ::1, or localhost)\"}"
+  },
+  {
+    "case": "non_loopback_opt_in",
+    "description": "explicit opt-in accepted",
+    "exit_code": 0,
+    "expected": "ok",
+    "passed": true,
+    "result": {
+      "api_host": "0.0.0.0",
+      "api_port": 8000,
+      "app_env": "development",
+      "attendance_env_keys": [
+        "API_HOST",
+        "ATTENDANCE_ALLOW_NON_LOOPBACK_BIND"
+      ],
+      "case": "non_loopback_opt_in",
+      "cookie_secure": false,
+      "data_dir": "C:\\Users\\olibe\\Desktop\\AI-Powered-Visual-Attendance-System\\tmp\\p8_3\\snapshot\\data",
+      "data_dir_under_cwd": true,
+      "database_url_present": false,
+      "debug": false,
+      "ok": true,
+      "test_database_url_present": false,
+      "trusted_origins": [
+        "http://localhost:3000"
+      ]
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"non_loopback_opt_in\", \"ok\": true, \"app_env\": \"development\", \"debug\": false, \"api_host\": \"0.0.0.0\", \"api_port\": 8000, \"database_url_present\": false, \"test_database_url_present\": false, \"trusted_origins\": [\"http://localhost:3000\"], \"cookie_secure\": false, \"data_dir\": \"C:\\\\Users\\\\olibe\\\\Desktop\\\\AI-Powered-Visual-Attendance-System\\\\tmp\\\\p8_3\\\\snapshot\\\\data\", \"data_dir_under_cwd\": true, \"attendance_env_keys\": [\"API_HOST\", \"ATTENDANCE_ALLOW_NON_LOOPBACK_BIND\"]}"
+  },
+  {
+    "case": "invalid_opt_in_value",
+    "description": "invalid opt-in value rejected",
+    "exit_code": 0,
+    "expected": "refused",
+    "passed": true,
+    "result": {
+      "case": "invalid_opt_in_value",
+      "error_message": "Invalid boolean value 'maybe': expected one of 1/true/yes/on or 0/false/no/off",
+      "error_type": "ConfigError",
+      "ok": false
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"invalid_opt_in_value\", \"ok\": false, \"error_type\": \"ConfigError\", \"error_message\": \"Invalid boolean value 'maybe': expected one of 1/true/yes/on or 0/false/no/off\"}"
+  },
+  {
+    "case": "hostname_rejected",
+    "description": "bare hostname rejected",
+    "exit_code": 0,
+    "expected": "refused",
+    "passed": true,
+    "result": {
+      "case": "hostname_rejected",
+      "error_message": "Invalid API_HOST 'example.com': not a recognized IP address (use localhost, a 127.0.0.0/8 address, or ::1)",
+      "error_type": "ConfigError",
+      "ok": false
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"hostname_rejected\", \"ok\": false, \"error_type\": \"ConfigError\", \"error_message\": \"Invalid API_HOST 'example.com': not a recognized IP address (use localhost, a 127.0.0.0/8 address, or ::1)\"}"
+  },
+  {
+    "case": "duplicate_origins",
+    "description": "duplicate origin after canonicalisation rejected",
+    "exit_code": 0,
+    "expected": "refused",
+    "passed": true,
+    "result": {
+      "case": "duplicate_origins",
+      "error_message": "Duplicate trusted origin 'https://a.example.com/' after canonicalisation",
+      "error_type": "ConfigError",
+      "ok": false
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"duplicate_origins\", \"ok\": false, \"error_type\": \"ConfigError\", \"error_message\": \"Duplicate trusted origin 'https://a.example.com/' after canonicalisation\"}"
+  },
+  {
+    "case": "origin_with_path",
+    "description": "origin with path rejected",
+    "exit_code": 0,
+    "expected": "refused",
+    "passed": true,
+    "result": {
+      "case": "origin_with_path",
+      "error_message": "Invalid trusted origin 'https://a.example.com/app': an origin has no path",
+      "error_type": "ConfigError",
+      "ok": false
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"origin_with_path\", \"ok\": false, \"error_type\": \"ConfigError\", \"error_message\": \"Invalid trusted origin 'https://a.example.com/app': an origin has no path\"}"
+  },
+  {
+    "case": "empty_origins_production",
+    "description": "explicitly empty origins accepted as fail-closed",
+    "exit_code": 0,
+    "expected": "ok",
+    "passed": true,
+    "result": {
+      "api_host": "127.0.0.1",
+      "api_port": 8000,
+      "app_env": "production",
+      "attendance_env_keys": [
+        "APP_ENV",
+        "ATTENDANCE_TRUSTED_ORIGINS"
+      ],
+      "case": "empty_origins_production",
+      "cookie_secure": true,
+      "data_dir": "C:\\Users\\olibe\\Desktop\\AI-Powered-Visual-Attendance-System\\tmp\\p8_3\\snapshot\\data",
+      "data_dir_under_cwd": true,
+      "database_url_present": false,
+      "debug": false,
+      "ok": true,
+      "test_database_url_present": false,
+      "trusted_origins": []
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"empty_origins_production\", \"ok\": true, \"app_env\": \"production\", \"debug\": false, \"api_host\": \"127.0.0.1\", \"api_port\": 8000, \"database_url_present\": false, \"test_database_url_present\": false, \"trusted_origins\": [], \"cookie_secure\": true, \"data_dir\": \"C:\\\\Users\\\\olibe\\\\Desktop\\\\AI-Powered-Visual-Attendance-System\\\\tmp\\\\p8_3\\\\snapshot\\\\data\", \"data_dir_under_cwd\": true, \"attendance_env_keys\": [\"APP_ENV\", \"ATTENDANCE_TRUSTED_ORIGINS\"]}"
+  },
+  {
+    "case": "dsn_whitespace_only",
+    "description": "whitespace-only DSN means unset",
+    "exit_code": 0,
+    "expected": "ok",
+    "passed": true,
+    "result": {
+      "api_host": "127.0.0.1",
+      "api_port": 8000,
+      "app_env": "development",
+      "attendance_env_keys": [
+        "ATTENDANCE_DATABASE_URL",
+        "ATTENDANCE_TEST_DATABASE_URL"
+      ],
+      "case": "dsn_whitespace_only",
+      "cookie_secure": false,
+      "data_dir": "C:\\Users\\olibe\\Desktop\\AI-Powered-Visual-Attendance-System\\tmp\\p8_3\\snapshot\\data",
+      "data_dir_under_cwd": true,
+      "database_url_present": false,
+      "debug": false,
+      "ok": true,
+      "test_database_url_present": false,
+      "trusted_origins": [
+        "http://localhost:3000"
+      ]
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"dsn_whitespace_only\", \"ok\": true, \"app_env\": \"development\", \"debug\": false, \"api_host\": \"127.0.0.1\", \"api_port\": 8000, \"database_url_present\": false, \"test_database_url_present\": false, \"trusted_origins\": [\"http://localhost:3000\"], \"cookie_secure\": false, \"data_dir\": \"C:\\\\Users\\\\olibe\\\\Desktop\\\\AI-Powered-Visual-Attendance-System\\\\tmp\\\\p8_3\\\\snapshot\\\\data\", \"data_dir_under_cwd\": true, \"attendance_env_keys\": [\"ATTENDANCE_DATABASE_URL\", \"ATTENDANCE_TEST_DATABASE_URL\"]}"
+  },
+  {
+    "case": "dsn_present_synthetic",
+    "description": "synthetic DSN resolved, never connected",
+    "exit_code": 0,
+    "expected": "ok",
+    "passed": true,
+    "result": {
+      "api_host": "127.0.0.1",
+      "api_port": 8000,
+      "app_env": "development",
+      "attendance_env_keys": [
+        "ATTENDANCE_DATABASE_URL"
+      ],
+      "case": "dsn_present_synthetic",
+      "cookie_secure": false,
+      "data_dir": "C:\\Users\\olibe\\Desktop\\AI-Powered-Visual-Attendance-System\\tmp\\p8_3\\snapshot\\data",
+      "data_dir_under_cwd": true,
+      "database_url_present": true,
+      "debug": false,
+      "ok": true,
+      "test_database_url_present": false,
+      "trusted_origins": [
+        "http://localhost:3000"
+      ]
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"dsn_present_synthetic\", \"ok\": true, \"app_env\": \"development\", \"debug\": false, \"api_host\": \"127.0.0.1\", \"api_port\": 8000, \"database_url_present\": true, \"test_database_url_present\": false, \"trusted_origins\": [\"http://localhost:3000\"], \"cookie_secure\": false, \"data_dir\": \"C:\\\\Users\\\\olibe\\\\Desktop\\\\AI-Powered-Visual-Attendance-System\\\\tmp\\\\p8_3\\\\snapshot\\\\data\", \"data_dir_under_cwd\": true, \"attendance_env_keys\": [\"ATTENDANCE_DATABASE_URL\"]}"
+  },
+  {
+    "case": "secret_not_in_error",
+    "description": "validation error contains no DSN value",
+    "exit_code": 0,
+    "expected": "refused-sanitized",
+    "passed": true,
+    "result": {
+      "case": "secret_not_in_error",
+      "error_message": "Invalid API_PORT 'notaport': expected an ASCII integer port number",
+      "error_type": "ConfigError",
+      "ok": false
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"secret_not_in_error\", \"ok\": false, \"error_type\": \"ConfigError\", \"error_message\": \"Invalid API_PORT 'notaport': expected an ASCII integer port number\"}"
+  },
+  {
+    "case": "invalid_bound_after_scrub",
+    "description": "tier-2 opt-in has no effect on app settings",
+    "exit_code": 0,
+    "expected": "ok",
+    "passed": true,
+    "result": {
+      "api_host": "127.0.0.1",
+      "api_port": 8000,
+      "app_env": "development",
+      "attendance_env_keys": [
+        "ATTENDANCE_TIER2_OPT_IN"
+      ],
+      "case": "invalid_bound_after_scrub",
+      "cookie_secure": false,
+      "data_dir": "C:\\Users\\olibe\\Desktop\\AI-Powered-Visual-Attendance-System\\tmp\\p8_3\\snapshot\\data",
+      "data_dir_under_cwd": true,
+      "database_url_present": false,
+      "debug": false,
+      "ok": true,
+      "test_database_url_present": false,
+      "trusted_origins": [
+        "http://localhost:3000"
+      ]
+    },
+    "stderr": "",
+    "stdout": "{\"case\": \"invalid_bound_after_scrub\", \"ok\": true, \"app_env\": \"development\", \"debug\": false, \"api_host\": \"127.0.0.1\", \"api_port\": 8000, \"database_url_present\": false, \"test_database_url_present\": false, \"trusted_origins\": [\"http://localhost:3000\"], \"cookie_secure\": false, \"data_dir\": \"C:\\\\Users\\\\olibe\\\\Desktop\\\\AI-Powered-Visual-Attendance-System\\\\tmp\\\\p8_3\\\\snapshot\\\\data\", \"data_dir_under_cwd\": true, \"attendance_env_keys\": [\"ATTENDANCE_TIER2_OPT_IN\"]}"
+  }
+]

@@ -1,0 +1,98 @@
+{
+  "checks": [
+    {
+      "check": "S1 --print-bind uses the validated loopback default",
+      "detail": {
+        "exit": 0,
+        "stdout": "bind: 127.0.0.1:8000"
+      },
+      "passed": true
+    },
+    {
+      "check": "S2 non-loopback API_HOST refused at configuration load (exit 2)",
+      "detail": {
+        "exit": 2,
+        "stderr": "run-api: invalid configuration: API_HOST/API_PORT were rejected by the validated settings layer (src.config)"
+      },
+      "passed": true
+    },
+    {
+      "check": "S3 invalid API_PORT refused with a sanitized message (exit 2)",
+      "detail": {
+        "exit": 2
+      },
+      "passed": true
+    },
+    {
+      "check": "S4 serving without DSNs refused (exit 4, typed code, no traceback)",
+      "detail": {
+        "exit": 4,
+        "seconds": 12.895,
+        "stderr": [
+          "2026-12-02 16:55:02 | INFO     | src.api | startup guard acquired (api_guard.lock)",
+          "run-api: DATABASE_CONFIGURATION_INVALID: ATTENDANCE_DATABASE_URL and ATTENDANCE_TEST_DATABASE_URL must both be set and non-empty to start the API"
+        ]
+      },
+      "passed": true
+    },
+    {
+      "check": "S5 malformed DSN refused without echoing the DSN or secret marker",
+      "detail": {
+        "exit": 4,
+        "stderr": [
+          "2026-12-02 16:55:05 | INFO     | src.api | startup guard acquired (api_guard.lock)",
+          "run-api: DATABASE_TARGET_INVALID: the configured database target cannot be safely identified for schema verification"
+        ]
+      },
+      "passed": true
+    },
+    {
+      "check": "S6 identical application/test database targets refused (exit 4)",
+      "detail": {
+        "exit": 4,
+        "stderr": [
+          "2026-12-02 16:55:12 | INFO     | src.api | startup guard acquired (api_guard.lock)"
+        ]
+      },
+      "passed": true
+    },
+    {
+      "check": "S7b second process refused by the startup guard (exit 3, not 4)",
+      "detail": {
+        "exit": 3,
+        "seconds": 1.541,
+        "stderr": "run-api: the single-instance startup guard is already held by another process; refusing to start the API"
+      },
+      "passed": true
+    },
+    {
+      "check": "S7a guard holder acquired the single-instance lock",
+      "detail": {
+        "holder_exit": null
+      },
+      "passed": true
+    },
+    {
+      "check": "S7c guard holder released and exited cleanly",
+      "detail": {
+        "exit": 0,
+        "stderr": ""
+      },
+      "passed": true
+    },
+    {
+      "check": "S8 no listener on 8000 after all startup attempts",
+      "detail": null,
+      "passed": true
+    },
+    {
+      "check": "S8 no listener on 3100 after all startup attempts",
+      "detail": null,
+      "passed": true
+    }
+  ],
+  "full_serving_startup": {
+    "reason": "The startup schema gate requires a PostgreSQL application database whose migration ledger matches migrations/*.sql. No disposable PostgreSQL instance was available (Docker daemon not running; the local 5432 instance belongs to the owner and is not disposable). No database was contacted.",
+    "status": "NOT TESTED"
+  }
+}

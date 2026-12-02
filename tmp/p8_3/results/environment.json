@@ -1,0 +1,42 @@
+{
+  "python": {
+    "base_interpreter": "Python 3.14.7 (tags/v3.14.7:823f032, Aug  5 2026) [MSC v.1944 64 bit (AMD64)]",
+    "isolated_venv": "tmp/p8_3/environment/venv",
+    "creation_command": "python -m venv tmp/p8_3/environment/venv",
+    "creation_exit": 0,
+    "install_command": "tmp/p8_3/environment/venv/Scripts/python.exe -m pip install --disable-pip-version-check --no-input -r tmp/p8_3/snapshot/requirements.txt",
+    "install_exit": 0,
+    "install_log": "tmp/p8_3/logs/pip_install.log",
+    "installed_distributions": 30,
+    "installed_packages_file": "tmp/p8_3/results/pip_freeze.txt",
+    "key_versions": {
+      "fastapi": "0.162.0",
+      "uvicorn": "0.54.0",
+      "psycopg": "3.3.6",
+      "numpy": "2.5.3",
+      "opencv": "5.0.0",
+      "argon2-cffi": "25.1.0",
+      "pytest": "9.1.1"
+    },
+    "declaration": "requirements.txt at the verified commit; no version was changed, added or upgraded"
+  },
+  "frontend": {
+    "node": "v24.21.0",
+    "npm": "11.19.0",
+    "install_command": "npm ci --no-audit --no-fund",
+    "install_exit": 0,
+    "install_log": "tmp/p8_3/logs/npm_ci.log",
+    "packages_added": 401,
+    "wall_clock": "approximately 21 minutes",
+    "node_modules_location": "tmp/p8_3/snapshot/frontend/node_modules (outside the original working tree)",
+    "lockfile": "frontend/package-lock.json used as-is; its normalized blob hash equals the committed blob 9e644d8f94b2cfe025a40f14d63081ef0f77f1b3",
+    "framework": "Next.js 16.4.6 (Turbopack dev server)"
+  },
+  "database": {
+    "postgres_available": false,
+    "docker_daemon_available": false,
+    "docker_evidence": "docker ps exited 1: cannot connect to npipe:////./pipe/dockerDesktopLinuxEngine",
+    "local_5432_listener": "present but belongs to the owner; not disposable and not touched",
+    "connections_made": 0
+  }
+}

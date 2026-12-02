@@ -1,0 +1,22 @@
+{
+  "audit/.rotation.lock": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audit/archive/audit-1-3.jsonl": {
+    "bytes": 1638,
+    "sha256": "6f105c584c626229eebfb52a574d4a2ca1625f56d37e1df7ec6ed93bb7775443"
+  },
+  "audit/audit.jsonl": {
+    "bytes": 1094,
+    "sha256": "759418ea1c08cf67bb973ce55ead1a7b5f2628fe506291e8ece2dfa485802fc7"
+  },
+  "audit/manifest.jsonl": {
+    "bytes": 670,
+    "sha256": "b4e1bd5833ced08e0ebb2f1197fda6274e19861b822e67f543344c4313a00704"
+  },
+  "data/attendance/events.jsonl": {
+    "bytes": 630,
+    "sha256": "907672eaebdb55352426f2f530fb41441690bf3314efe9ba989686178db9b3ca"
+  }
+}
