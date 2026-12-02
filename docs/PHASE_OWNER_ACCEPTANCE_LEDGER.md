@@ -122,6 +122,46 @@ Do not pre-fill acceptance here. “Implemented,” “reviewed,” “evidence 
   full test suite; or any Phase 7 work.
 - **Phase 7 status: UNLOCKED — NOT STARTED.**
 
+### Phase 8 — accepted by the owner WITH FINDINGS (2026-12-02)
+
+- Accepted by the owner: **P8.1** and **P8.2**, each as **ACCEPTED — PASS WITH FINDINGS**.
+- Acceptance authority: project owner. No signature, external approver or additional
+  approval authority is implied.
+- Acceptance recorded here: **2026-12-02**.
+
+**P8.1 — Full-System Integration Validation**
+
+- Disposition: **ACCEPTED — PASS WITH FINDINGS**.
+- Evidence: `docs/P8_1_FULL_SYSTEM_INTEGRATION_VALIDATION_REPORT.md`; baseline commit
+  `e7ffd1a7bb31cb41fb47b8950691e03991b61f47`.
+- The P8.1 execution and integration evidence was reviewed, and the owner accepted P8.1
+  as PASS WITH FINDINGS in the project conversation.
+- The findings and limitations documented in the P8.1 report are retained as written;
+  acceptance does not close them.
+
+**P8.2 — Security and Reliability Acceptance**
+
+- Disposition: **ACCEPTED — PASS WITH FINDINGS**.
+- Evidence: `docs/P8_2_SECURITY_AND_RELIABILITY_ACCEPTANCE_REPORT.md`.
+- Backend execution: **2,574 tests — 2,569 passed, 5 skipped, 0 failures, 0 errors**.
+  The preserved initial failed `C1.xml` remains excluded from the aggregate.
+- Frontend execution: **111 passed** (4 files, local Vitest 5.1.0).
+- CORS probe: **passed, in-process only**.
+- Fail-closed traceability reviewed, including the clarified subsequent-write refusal in
+  `tests/test_audit_failure_regression.py::test_failed_result_leaves_a_durable_intent_and_refuses_later_writes`.
+- Backend chunk file count corrected to **50** files (C1b–C10).
+- Findings retained:
+  - **F-P82-01** — Low, procedural: first C1 invocation used the global interpreter;
+    corrected interpreter; closed.
+  - **F-P82-02** — Low, evidence methodology: `vitest list` reported 76 while execution
+    ran 111; execution result accepted as authoritative.
+  - **F-P82-03** — Informational: transitive OpenCV (`cv2`) import; remains **OPEN**.
+- All unverified areas and carried-forward limitations recorded in the P8.2 report are
+  retained.
+- What this does **not** record: deployment or recovery validation (P8.3), operational
+  documentation handover (P8.4), or final close-out (P8.5). None of those was executed.
+- **P8.3–P8.5 status: NOT STARTED.**
+
 ## Rules for this ledger
 
 1. New entries are added, never reconciled away. If a later entry supersedes wording,
