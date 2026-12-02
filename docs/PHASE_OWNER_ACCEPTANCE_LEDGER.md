@@ -124,7 +124,7 @@ Do not pre-fill acceptance here. “Implemented,” “reviewed,” “evidence 
 
 ### Phase 8 — accepted by the owner WITH FINDINGS (2026-12-02)
 
-- Accepted by the owner: **P8.1** and **P8.2**, each as **ACCEPTED — PASS WITH FINDINGS**.
+- Accepted by the owner: **P8.1**, **P8.2**, and **P8.3**, each as **ACCEPTED — PASS WITH FINDINGS**.
 - Acceptance authority: project owner. No signature, external approver or additional
   approval authority is implied.
 - Acceptance recorded here: **2026-12-02**.
@@ -160,7 +160,26 @@ Do not pre-fill acceptance here. “Implemented,” “reviewed,” “evidence 
   retained.
 - What this does **not** record: deployment or recovery validation (P8.3), operational
   documentation handover (P8.4), or final close-out (P8.5). None of those was executed.
-- **P8.3–P8.5 status: NOT STARTED.**
+- **P8.4–P8.5 status: NOT STARTED.**
+
+**P8.3 — Clean Deployment and Recovery Validation**
+
+- Disposition: **ACCEPTED — PASS WITH FINDINGS**.
+- Evidence: `docs/P8_3_CLEAN_DEPLOYMENT_AND_RECOVERY_REPORT.md`.
+- Execution: **70 assertions** (17 config + 25 synthetic + 16 recovery + 11 startup +
+  1 dotenv), **0 failures**. Disposition **PASS WITH FINDINGS**.
+- Backend serving startup (uvicorn, health endpoint, protected 401, controlled
+  shutdown): **NOT TESTED** (no disposable PostgreSQL; F-P83-02).
+- Findings retained:
+  - **F-P83-01** — Medium: Fresh-install audit archive directory creation
+    failure; remains **OPEN**.
+  - **F-P83-02** — Low: Full PostgreSQL-backed serving startup and related
+    checks not tested; remains **OPEN**.
+- All unverified areas and carried-forward limitations recorded in the P8.3 report
+  are retained.
+- What this does **not** record: operational documentation handover (P8.4), or
+  final close-out (P8.5). Neither was executed.
+- **P8.4–P8.5 status: NOT STARTED.**
 
 ## Rules for this ledger
 
