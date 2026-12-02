@@ -58,3 +58,10 @@ models/**
 .pytest_cache/
 .coverage
 htmlcov/
+
+# P8.3 clean deployment and recovery — local-only artifacts
+tmp/p8_3/snapshot/
+tmp/p8_3/environment/
+tmp/p8_3/startup/
+tmp/p8_3/**/*.rotation.lock
+tmp/p8_3/results/_*.py
