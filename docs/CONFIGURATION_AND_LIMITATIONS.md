@@ -198,7 +198,9 @@ defaults, `LoginThrottleConfig` (5 failed attempts / 15-minute window),
 - **Startup validation.** `run_api.py` loads settings, then performs a read-only schema
   gate (both DSNs, ledger match, physical schema) before binding. Exit `2` configuration,
   `3` single-instance guard, `4` schema refusal. `SOURCE-VERIFIED`; the full serving path
-  beyond the gate is `NOT VERIFIED` (F-P83-02).
+  beyond the gate is `TASK03-EXECUTED` on a disposable, loopback-only PostgreSQL instance
+  (health `200`, protected `401`, single-instance guard, graceful shutdown, restart); the
+  finding **F-P83-02 remains OPEN** pending owner acceptance (P8.6 Task 03).
 - **Single-instance behaviour.** A Windows byte-range lock at
   `<DATA_DIR>/api_guard.lock` refuses a second API process. POSIX behaviour is
   `NOT VERIFIED` (typed failure, no fallback). `SOURCE-VERIFIED`
@@ -229,6 +231,9 @@ defaults, `LoginThrottleConfig` (5 failed attempts / 15-minute window),
   `NOT VERIFIED` in this project's history; the Tier-2 suites are `BLOCKED`/skipped
   without an owner-provisioned database. Config and DSN-refusal behaviour is
   `P8.3 EXECUTED` (17/17 cases). `NOT VERIFIED` for connectivity claims.
+  P8.6 Task 03 additionally executed both shipped migrations (V001, V002) against a
+  disposable PostgreSQL instance and validated serving startup, health, protected `401`,
+  single-instance guard, graceful shutdown and restart (`TASK03-EXECUTED`).
 - **No DSN is included here.** Any example uses `<...>` placeholders only.
 
 A configured DSN does **not** mean a connection, a migration or a schema has been
@@ -398,7 +403,7 @@ behaviour, deployment CORS and full serving startup are `NOT VERIFIED`.
 | Test DSN unparseable while configured | Refused (treated as a possible collision) | Remove it or make it valid |
 | Invalid trusted origin (wildcard, path, duplicate) | `ConfigError` at load | Supply exact canonical origins, comma-separated |
 | Non-loopback host without opt-in | `ConfigError` | Keep loopback, or enable the opt-in deliberately |
-| Missing storage directories | The API/audit writer creates its own parent directory on first use; `rotate` still needs `<audit>/archive` (F-P83-01) | Let the application create `data/`; create `archive/` manually |
+| Missing storage directories | The API/audit writer creates its own parent directory on first use, and both the writer and `rotate` now create `<audit>/archive/` when it is absent (P8.6 Task 02). The audit directory's own parent is never recreated by rotation | Let the application create `data/`; rotation fails closed with `ARCHIVE_DIRECTORY_NOT_CREATED` (exit 2) if it cannot create the archive directory |
 | Invalid `BACKEND_BASE_URL` | Frontend `503 BACKEND_CONFIGURATION_INVALID` | Set an absolute `http(s)` origin with no path |
 | Missing `DASHBOARD_DATA_MODE` | Real data path; fixtures only appear when explicitly enabled in development | Expected; set `fixtures` only for synthetic demos |
 | `.env` seemingly ignored | Real environment wins over `.env` (`override=False`); dotenv searches upward from the CWD | Run from the repository root, or export the variable |
@@ -414,13 +419,15 @@ cases.
 **Register date: 2026-12-07.** Statuses below are quoted from
 [docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](PHASE_OWNER_ACCEPTANCE_LEDGER.md) and the source
 reports. Nothing here is closed, downgraded, merged or reinterpreted by this document.
+The single exception is **F-P83-01**, which the owner closed on 2026-12-08 (§9.1); the row
+below records that decision and does not itself close anything.
 
 ### 9.1 Open findings
 
 | ID | Severity | Status | Description | Practical impact | Evidence |
 |---|---|---|---|---|---|
-| F-P83-01 | Medium | **OPEN** | Fresh-install audit rotation fails (`Category: UNAVAILABLE`, exit 2) unless `<audit>/archive/` exists | The first seal cannot succeed until the operator creates the directory | `P8.3 EXECUTED`; `SOURCE-VERIFIED` |
-| F-P83-02 | Low | **OPEN** | Full backend serving startup and database-backed HTTP validation not completed (no disposable PostgreSQL) | Health endpoint, protected `401` and shutdown are unproven on a running server | `NOT VERIFIED` |
+| F-P83-01 | Medium | **CLOSED** — closed by the project owner on 2026-12-08 after P8.6 Task 02 (remediated in code and covered by tests) | Fresh-install audit rotation failed (`Category: UNAVAILABLE`, exit 2) unless `<audit>/archive/` existed; the writer and rotation now initialize the directory (`src/audit_writer.py`, `src/audit_rotation.py`) | No manual `mkdir` is needed; a filesystem that refuses creation fails closed with exit 2 and no change. Retained limitations: Windows-only verification, POSIX behaviour unverified, no concurrent-initialization stress test, no production-like filesystem validation. Production readiness remains **NOT VERIFIED** | `P8.3 EXECUTED`; `P8.6 Task 02`; [docs/P8_6_TASK_02_AUDIT_ARCHIVE_REMEDIATION_REPORT.md](P8_6_TASK_02_AUDIT_ARCHIVE_REMEDIATION_REPORT.md); closure recorded in [docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](PHASE_OWNER_ACCEPTANCE_LEDGER.md) |
+| F-P83-02 | Low | **OPEN** | Full backend serving startup and database-backed HTTP validation was executed against a disposable, loopback-only PostgreSQL instance during P8.6 Task 03, but the finding is not closed until owner acceptance | Health endpoint `200`, protected `401`, single-instance guard, graceful shutdown and restart were observed; refusal matrix and audit invariants recorded | `TASK03-EXECUTED` (pending owner acceptance) |
 | F-P82-03 | Informational | **OPEN** | Importing the API transitively imports OpenCV (`cv2`) | Heavier import, GPU/CPU library coupling at import time | `SOURCE-VERIFIED` |
 | F-P82-01 | Low | Corrected, closed | First C1 run used the global interpreter | None outstanding | Ledger |
 | F-P82-02 | Low | Retained | `vitest list` reported 76 while execution ran 111; execution authoritative | Evidence-methodology note only | Ledger |
@@ -513,8 +520,10 @@ re-tested.
 
 ### 11.5 Open findings and operational impact
 
-F-P83-01 (Medium, rotation prerequisite), F-P83-02 (Low, serving unvalidated),
-F-P82-03 (Informational, import cost), DOC-01–DOC-18 (documentation), Phase 6 F1–F7.
+F-P83-02 (Low, serving runtime-validated in P8.6 Task 03 but still OPEN pending owner acceptance), F-P82-03 (Informational, import cost),
+DOC-01–DOC-18 (documentation), Phase 6 F1–F7. **F-P83-01** (Medium, rotation
+prerequisite) is no longer open: the owner **CLOSED** it on 2026-12-08 after P8.6 Task 02,
+with the limitations listed in §9.1 retained.
 
 ### 11.6 Unverified capabilities
 

@@ -409,8 +409,18 @@ class AuditJournalWriter:
         except OSError:
             raise AuditJournalUnavailableError(_MSG_UNAVAILABLE) from None
 
-        manifest = directory / MANIFEST_FILENAME
+        # The archive directory is part of the installation layout, so the
+        # component that initializes an installation creates it (F-P83-01).
+        # It is only ever created empty: an existing archive is verified below
+        # and never repaired, listed-and-ignored or cleared.
         archive = directory / ARCHIVE_DIRECTORY_NAME
+        try:
+            if not archive.exists():
+                _ensure_directory(archive)
+        except OSError:
+            raise AuditJournalUnavailableError(_MSG_UNAVAILABLE) from None
+
+        manifest = directory / MANIFEST_FILENAME
         archive_has_files = False
         if archive.exists():
             if not archive.is_dir():

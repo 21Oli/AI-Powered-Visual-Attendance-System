@@ -191,6 +191,30 @@ def _create_empty_file(path: Path) -> None:
         pass
 
 
+def _create_directory(directory: Path) -> None:
+    """Create exactly one directory level; the parent must already exist."""
+    directory.mkdir(exist_ok=True)
+
+
+def _ensure_archive_directory(layout: AuditLayout) -> None:
+    """Create ``archive/`` for an installation that has never sealed a segment.
+
+    A fresh installation that the current writer never initialized (a legacy
+    audit directory, or rotation run before the application's first start)
+    has no ``archive/`` yet, and ``os.replace`` into it would fail. Only the
+    empty directory is created, and only after the manifest and the active
+    journal verified, so no declared archive can be missing at this point.
+
+    ``parents`` is deliberately not used: the audit directory itself must
+    already exist (``_plan`` proved it) and is never recreated. Any failure
+    propagates as ``OSError`` and the caller fails closed before the rename.
+    """
+    directory = layout.archive_directory
+    if os.path.lexists(directory):
+        return
+    _create_directory(directory)
+
+
 # ---------------------------------------------------------------------------
 # Plan
 # ---------------------------------------------------------------------------
@@ -297,6 +321,15 @@ class RotationOperations:
                 self._assert_plan_current(plan)
             finally:
                 lease.release()
+
+            try:
+                _ensure_archive_directory(self._layout)
+            except OSError:
+                # Nothing was renamed: the active journal is still in place.
+                raise RotationUnavailableError(
+                    _MSG_UNAVAILABLE,
+                    category="ARCHIVE_DIRECTORY_NOT_CREATED",
+                ) from None
 
             try:
                 _replace_file(self._layout.journal, plan.archive_path)

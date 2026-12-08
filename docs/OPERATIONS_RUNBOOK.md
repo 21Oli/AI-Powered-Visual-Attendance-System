@@ -449,10 +449,10 @@ segment id. It renames the active journal to `archive/audit-<first>-<last>.jsonl
 appends the `segment_sealed` manifest entry, marks the archive read-only where
 supported and creates a new empty active journal. [SOURCE-VERIFIED] [P8.3 EXECUTED]
 
-### 7.4 Fresh-install prerequisite — F-P83-01 (OPEN, Medium)
+### 7.4 Archive directory initialization — F-P83-01 (remediated, pending owner review)
 
-**On a fresh installation the first rotation fails** unless `<audit dir>/archive/`
-already exists:
+`<audit dir>/archive/` is now initialized **automatically**. Before P8.6 Task 02 a
+fresh installation failed its first rotation with:
 
 ```text
 Audit operation: FAIL
@@ -460,33 +460,62 @@ Category: UNAVAILABLE
 Detail: the audit installation is unavailable
 ```
 
-Exit code **2**, and nothing is renamed or sealed. The audit writer creates only the
-journal's parent directory; rotation replaces the active journal into `archive/`, and
-neither the manifest store nor the CLI creates that directory. [P8.3 EXECUTED] and
-[SOURCE-VERIFIED] (`src/audit_writer.py` `_initialize`, `tools/audit_rotate.py`).
+Exit code **2**, nothing renamed, because the writer created only the journal's parent
+directory and rotation renamed into a non-existent `archive/`. That failure is
+reproduced and pinned by `tests/test_audit_archive_initialization.py`.
 
-**Operator action, before the first rotation:**
+**Which component creates it, and when:**
 
-```bash
-# use the configured audit path; default shown
-mkdir -p <repo>/data/audit/archive
-python -m tools.audit_rotate --status      # confirm the installation still verifies
-python -m tools.audit_rotate               # retry the seal
+| Component | When | Behaviour |
+|---|---|---|
+| Audit writer (`src/audit_writer.py`, `_initialize`) | First application start, or any start where `archive/` is absent | Creates the empty directory next to `audit.jsonl`; an existing archive is verified, never repaired, cleared or recreated |
+| Rotation (`src/audit_rotation.py`, `_ensure_archive_directory`) | Immediately before the rename, under the rotation lock and **after** the manifest and journal verified | Creates only the missing, empty directory. Covers a legacy installation or a rotation run before the application's first start with this code |
+
+Only an **empty** directory is ever created. No command creates, repairs or deletes an
+audit file, and an archive path that exists as a file or symlink is still refused as an
+integrity problem.
+
+**`--status` and `--dry-run` never create it.** Both remain strictly read-only; on a
+fresh installation `--dry-run` reports the planned `archive/audit-<first>-<last>.jsonl`
+target and leaves the directory absent.
+
+**Required permissions.** The account that runs the application or the CLI needs:
+
+- traverse, read and write permission on `<audit dir>` (it already contains
+  `audit.jsonl`);
+- permission to create a directory there and to write inside `archive/` once created;
+- on POSIX, no elevated privileges — the directory is created with the account's normal
+  umask. The tool never changes ownership or mode of the directory, and only marks a
+  newly sealed archive file read-only.
+
+**When creation fails** (read-only filesystem, missing parent, permission denied):
+
+```text
+Audit operation: FAIL
+Category: ARCHIVE_DIRECTORY_NOT_CREATED
+Detail: the audit installation is unavailable
 ```
 
-[P8.3 EXECUTED]: after `mkdir <audit>/archive` the same command sealed the segment and
-the verifier passed.
+Exit code **2**. The active journal is left exactly as it was, no manifest entry is
+appended, nothing is renamed and no archive is created. The tool never recreates the
+audit directory itself (the parent must already exist), never falls back to another
+location and never creates the directory outside the lock.
 
-Rules for this situation:
+**Operator verification after a rotation:**
 
-- The failed attempt must **not** be reported as a successful rotation. It changed
-  nothing, but it also sealed nothing.
-- Create only the missing directory. Do not touch `audit.jsonl`, `manifest.jsonl` or any
-  file under `archive/`.
-- After the retry, confirm `Audit rotation: SEALED` and then run `tools.audit_verify`
-  (expect PASS, exit 0, manifest entries increased by one).
-- This is an open **operational prerequisite**, not a repaired defect. F-P83-01 remains
-  OPEN, Medium.
+```bash
+python -m tools.audit_rotate --status      # Audit installation: OK, archived segments N
+python -m tools.audit_verify               # PASS, exit 0
+```
+
+A successful seal prints `Audit rotation: SEALED`, the archive path, `Archive read-only:
+yes` (or `not supported or refused` on filesystems that refuse it) and the next segment
+id. The manual `mkdir <audit>/archive` from earlier runbook
+versions is no longer required; it is harmless but unnecessary.
+
+**Status:** F-P83-01 is **remediated in code and covered by tests** (P8.6 Task 02). It
+remains **OPEN** in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md` until the owner reviews and
+approves its closure.
 
 ### 7.5 Documented crash states and their only supported recovery
 

@@ -4,6 +4,24 @@ All notable changes to the AI-Powered Visual Attendance System.
 Contains **actual implemented changes only** — future work is not listed
 as done. Format based on Keep a Changelog.
 
+## [Unreleased] — Phase 8, P8.6 Task 02: audit archive directory initialization (F-P83-01)
+
+### Fixed
+
+* **F-P83-01 (Medium): the first audit rotation on a fresh installation failed with `Category: UNAVAILABLE` (exit 2) because `<audit dir>/archive/` did not exist.** `os.replace` into the missing directory was the first filesystem operation that needed it, so the seal could not succeed until an operator created the directory by hand. The audit writer now creates the empty `archive/` directory when it initializes an installation, and `RotationOperations.rotate` creates it under the lock immediately before the rename if it is still absent (covering a legacy installation, or a rotation run before the application's first start on this version). Only an empty directory is created: history is verified first, no declared archive can be missing at that point, no audit file is created, repaired or deleted, and a creation failure aborts with `ARCHIVE_DIRECTORY_NOT_CREATED` (exit 2) leaving the journal untouched. `--status` and `--dry-run` still create nothing.
+
+### Changed
+
+* `src/audit_writer.py` — `_initialize` creates the archive directory (idempotent, empty, after the audit-directory check; an existing archive path that is not a directory is still an integrity failure).
+* `src/audit_rotation.py` — new `_create_directory`/`_ensure_archive_directory` seams and a pre-rename initialization step that fails closed with the stable category `ARCHIVE_DIRECTORY_NOT_CREATED` and never recreates the audit directory's parent.
+* Tests: new `tests/test_audit_archive_initialization.py` (fresh installation, first and subsequent rotation, archive/manifest contents, chain verification, existing archive directory reuse, missing parent, creation failure with no state change, interrupted rotation plus `--create-active` recovery, read-only `--status`/`--dry-run`, writer initialization and writer refusals).
+* Documentation: `docs/OPERATIONS_RUNBOOK.md` §7.4, `docs/CONFIGURATION_AND_LIMITATIONS.md` §6.2/§9.1 and `docs/AUDIT_JOURNAL_DESIGN.md` §9.3 describe automatic initialization, the owning components, required permissions, the failure mode and how to verify a seal.
+
+### Notes
+
+* F-P83-01 is **remediated in code and covered by tests**, but remains **OPEN** in the owner acceptance ledger until the owner reviews the report and approves closure. P8.5 remains **PENDING OWNER ACCEPTANCE**.
+* No database, camera, biometric, deployment or Git-history change. Not a production-readiness or deployment-clearance claim.
+
 ## [Unreleased] — Phase 8, P8.6 Task 01: CSRF protection for user administration
 
 ### Fixed

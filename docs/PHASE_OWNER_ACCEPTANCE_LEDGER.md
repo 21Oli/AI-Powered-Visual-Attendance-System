@@ -701,6 +701,181 @@ for current status only; every historical entry above is unchanged)
   of P8.5; or any change to source code, tests, configuration, dependencies, migrations,
   the database or biometric data.
 
+## P8.6 Task 01 — owner acceptance and R-01 closure (2026-12-08)
+
+- **P8.6 Task 01 — ACCEPTED.** The owner accepted the CSRF remediation of the three
+  cookie-authenticated user-administration mutations: `POST /api/v1/users`,
+  `PATCH /api/v1/users/{user_id}/role` and `POST /api/v1/users/{user_id}/deactivate`.
+  The three routes now resolve `require_trusted_origin_for_mutations_dependency` after
+  the `users:manage` permission dependency, so `401` and `403 PERMISSION_DENIED` keep
+  their precedence over a missing or untrusted `Origin`, and a cookie-authenticated
+  state change with no `Origin` is refused `403 ORIGIN_NOT_ALLOWED`.
+- **R-01 — CLOSED**, by explicit owner approval recorded here. It is not closed by the
+  report, by the assistant, or by documentation alone; the code and its tests are the
+  evidence.
+- Evidence referenced by this decision:
+  - `docs/P8_6_TASK_01_CSRF_REMEDIATION_REPORT.md` — implementation report **and** its
+    security verification addendum (§7.1 request-shape matrix; addendum section
+    recording that the earlier limitation sentence described a different request
+    shape and that no Origin-omission bypass exists). Report at this entry:
+    **414 lines / 24,041 bytes**, SHA-256
+    `b7e4280e3300142d91df1982161abd4ac29a39ab996e7a7628f04c0ffaaef481`.
+  - Verification addendum to the original Task 01 report, delivered 2026-12-08:
+    three added regressions (guard wiring through the real `create_app`, an empty
+    `va_session=` cookie value, and a live cookie among other cookie pairs).
+- Verification recorded at acceptance:
+  - Focused suites (`tests/test_api_user.py`, `tests/test_user_audit_request_id.py`,
+    `tests/test_api_mutation_origin.py`) — **111 passed**, exit 0.
+  - Complete backend suite (`pytest -q`) — **4,449 passed, 43 skipped** in 280.66 s,
+    exit 0.
+  - 15 test functions / 36 collected CSRF cases in `tests/test_api_user.py`.
+- **Scope limitation recorded and retained:** the evidence is **offline ASGI**
+  (`httpx.ASGITransport`) only. No running server, real browser, real session cookie,
+  reverse proxy or deployment path was exercised, so Phase 6 **F7** (authenticated
+  forged-`Origin` request end to end) remains outstanding, as does any browser-side
+  confirmation that the frontend proxy forwards the expected headers.
+- **Production readiness remains NOT VERIFIED** by this entry, and release packaging
+  readiness remains **FAIL**. This is an implementation acceptance, not a deployment
+  or production clearance.
+- What this does **not** record: acceptance of P8.5 (still **PENDING OWNER ACCEPTANCE**);
+  any change to an unrelated finding; closure of **F-P83-01** (**OPEN**), **F-P83-02**
+  (**OPEN**), **F-P82-03**, **F-P82-01**, **F-P82-02**, **DOC-01–DOC-18** or Phase 6
+  **F1–F7**; any commit, push or deployment; or any Phase 8 step beyond Task 01.
+- Immutability confirmed immediately before this entry: this ledger hashed
+  `2777502bf68d357a3010c08f1c2b96fd6f94433da7d179445dd2122b6529f1d2` at 711 lines /
+  45,386 bytes. The P8.5 acceptance report still hashes
+  `dbc8951581eed85c1301446a9cc4a0dba3b54da18621266a6a38d9dc23f812d1` and was not
+  touched by this entry.
+- Entry method: appended as a new entry before the rules; no earlier entry was edited,
+  renumbered, reconciled or removed (rules 1 and 2). It records the owner's decision and
+  changes only this ledger.
+
+## P8.6 Task 02 — owner acceptance and F-P83-01 closure (2026-12-08)
+
+- **P8.6 Task 02 — ACCEPTED** by the owner. The accepted implementation initializes the
+  audit `archive/` directory when an installation is initialized (`src/audit_writer.py`
+  `_initialize`) and completes the verified archive layout under the rotation lock
+  immediately before the rename (`src/audit_rotation.py`), so a fresh installation no
+  longer fails its first audit rotation with `Category: UNAVAILABLE`.
+- **F-P83-01 — CLOSED**, severity Medium, by explicit owner approval recorded here. It is
+  closed on the strength of the code change and its regression tests, not on
+  documentation alone.
+- Evidence referenced by this decision:
+  - `docs/P8_6_TASK_02_AUDIT_ARCHIVE_REMEDIATION_REPORT.md` — implementation report with
+    root cause, source-level fix, invariant analysis, test inventory, integrity and
+    recovery verification, and remaining limitations.
+  - Report at this entry: 375 lines / 19,482 bytes, SHA-256
+    `5fe2203d447f5fa8db16e7f021b79e07a34d2efce048c5a3731ac502ca0d1cff` — verified
+    against the hash reported at delivery before this entry was appended.
+- Verification recorded at acceptance:
+  - Complete backend suite (`pytest -q`) — **4,463 passed, 43 skipped** in 293.43 s,
+    exit 0. The single skip in the focused CLI run is pre-existing (a CLI subprocess test
+    that does not run on this host).
+  - Focused audit suites (rotation, rotation CLI, archive, writer, verify, history,
+    manifest, manifest store, audit service, failure regression and the new
+    `tests/test_audit_archive_initialization.py`; 11 files) — **514 passed, 1 skipped** in
+    38.79 s, exit 0.
+  - New regression suite: **14 tests** reproducing the fresh-installation state (no
+    `archive/` directory) and pinning first and subsequent rotation, archive and manifest
+    contents, chain verification, tamper detection without silent repair, existing
+    directory reuse, a missing parent, creation failure with no state change, interrupted
+    rotation plus `--create-active` recovery, read-only `--status`/`--dry-run`, and writer
+    initialization and its refusals.
+- **Limitations recorded and retained:**
+  - **Windows-only execution.** All evidence comes from this host; the POSIX branches of
+    directory fsync and read-only marking were not exercised, and no Linux or macOS run
+    is claimed.
+  - **POSIX behaviour unverified**, including mode bits applied to sealed archives and
+    directory durability after the rename.
+  - **No concurrent initialization stress test.** Simultaneous initializations are
+    tolerated by `exist_ok=True` and rotation creates the directory inside the layout
+    lock, but no race was exercised.
+  - **No production-like filesystem validation.** Network filesystems (NFS/SMB), ACLs,
+    quotas, antivirus interference and a real `data/audit` installation were not used;
+    failure injection is a raised `OSError` at the tested seam.
+  - Only an empty directory is ever created; no audit file is created, repaired, moved or
+    deleted by the initialization path, and failure is fail-closed.
+- **Production readiness remains NOT VERIFIED** by this entry, and release packaging
+  readiness remains **FAIL**. This is an implementation acceptance, not a deployment or
+  production clearance.
+- What this does **not** record: acceptance of P8.5 (still **PENDING OWNER ACCEPTANCE**);
+  any change to an unrelated finding; any status change for **F-P83-02** (**OPEN**),
+  **F-P82-03**, **F-P82-01**, **F-P82-02**, **DOC-01–DOC-18** or Phase 6 **F1–F7**; any
+  commit, push or deployment by the assistant; or approval of P8.6 Task 03.
+- Immutability confirmed immediately before this entry: this ledger hashed
+  `f6f864d31a863bf6b76449a1a2baddd7f41be0a9abcd7b8b2e38e352ecf077be` at 760 lines /
+  48,776 bytes, and the Task 02 report hashed
+  `5fe2203d447f5fa8db16e7f021b79e07a34d2efce048c5a3731ac502ca0d1cff` at 375 lines /
+  19,482 bytes — both verified before appending.
+- Entry method: appended as a new entry before the rules; no earlier entry was edited,
+  renumbered, reconciled or removed (rules 1 and 2). This entry records the owner's
+  decision and changes only this ledger; no implementation or documentation file was
+  modified alongside it.
+
+## P8.6 Task 03 — owner acceptance and F-P83-02 closure (2026-12-08)
+
+- **P8.6 Task 03 — ACCEPTED WITH FINDINGS**, by the project owner, on **2026-12-08**, with
+  the recording of this decision explicitly authorized by the owner.
+- Acceptance covers P8.6 Task 03 — PostgreSQL-Backed Backend Serving Startup Validation.
+- **F-P83-02 — CLOSED**, severity Low, by explicit owner approval recorded here. It is
+  closed on the strength of the executed validation and its evidence, not on documentation
+  alone.
+- Approval basis: explicit owner approval received after review of the corrected final
+  report (`docs/P8_6_TASK_03_POSTGRESQL_SERVING_VALIDATION_REPORT.md`).
+- Evidence referenced by this decision:
+  - `docs/P8_6_TASK_03_POSTGRESQL_SERVING_VALIDATION_REPORT.md` — **322 lines /
+    15,790 bytes**, SHA-256
+    `800613ae3e3dca90691ba537c6b298725ec7b6b2d3c747473bcc4c3f3f68cfa8` — verified
+    against the hash reported at delivery before this entry was appended.
+- Validation evidence recorded:
+  - Disposable PostgreSQL 18 instance bound to `127.0.0.1:55432`.
+  - Existing user PostgreSQL on port 5432 was untouched.
+  - Existing migrations V001 and V002 applied successfully (ledger present, version 2).
+  - Backend health endpoint returned HTTP 200 (`{"status":"ok"}`).
+  - Unauthenticated protected endpoints (`/api/v1/employees`, `/api/v1/users`) returned
+    HTTP 401 with no session cookie.
+  - Startup refusal matrix executed: missing DSNs, app DSN == test DSN
+    (`TEST_DATABASE_TARGET_REJECTED`), empty/un-migrated schema
+    (`MIGRATION_LEDGER_MISSING`), unreachable endpoint — all refused with exit code 4.
+  - Single-instance guard rejected a second process (exit 3) while the first stayed
+    healthy.
+  - Graceful shutdown and lock release executed (uvicorn normal shutdown sequence; listener
+    closed); restart succeeded. Observed exit code 3 (Windows control-event code); an
+    application exit code of 0 was not demonstrated.
+  - Restart after abnormal termination succeeded (health 200).
+  - Audit/persistence invariants preserved: `DATA_DIR` held only `api_guard.lock`; no
+    attendance/audit/manifest files created.
+  - Focused tests: 142 passed, 3 skipped.
+  - API tests: 32 passed.
+  - Full backend suite: 4,463 passed, 43 skipped, exit 0.
+- Limitations preserved (none repaired, closed or downgraded by this entry):
+  - This is **not** production deployment acceptance or release clearance.
+  - **P8.5 remains PENDING** (PENDING OWNER ACCEPTANCE).
+  - Release packaging readiness remains **FAIL**.
+  - POSIX single-instance guard behaviour remains **NOT VERIFIED** (Windows-only test
+    environment).
+  - No production-like filesystem or concurrent-initialization stress test was performed.
+  - Graceful shutdown returned observed Windows control-event exit code 3; application
+    exit code 0 was not demonstrated.
+  - No real biometric or attendance lifecycle validation was performed.
+  - No real PostgreSQL migration application beyond the disposable instance, no production
+    backup/restore, no real camera/biometric/liveness, no POSIX file-locking and no
+    external deployment (CORS/TLS/reverse-proxy) behaviour was validated.
+- What this does **not** record: acceptance of P8.5 (still **PENDING OWNER ACCEPTANCE**);
+  any change to an unrelated finding; closure of **F-P83-01** (already **CLOSED** by
+  P8.6 Task 02), **F-P82-03**, **F-P82-01**, **F-P82-02**, **DOC-01–DOC-18** or Phase 6
+  **F1–F7**; any commit, push or deployment; or any P8.6 step beyond Task 03. Task 04
+  is not started.
+- Immutability confirmed immediately before this entry: this ledger hashed
+  `d0c1fe3fc261084bc1c8294a4b789f0db6eec00b75f87a2af81095dc1b268ef9` at 822 lines /
+  53,074 bytes, and the Task 03 report hashed
+  `800613ae3e3dca90691ba537c6b298725ec7b6b2d3c747473bcc4c3f3f68cfa8` at 322 lines /
+  15,790 bytes — both verified before appending.
+- Entry method: appended as a new entry before the rules; no earlier entry was edited,
+  renumbered, reconciled or removed (rules 1 and 2). This entry records the owner's
+  decision and changes only this ledger; no implementation or documentation file other
+  than this ledger was modified alongside it.
+
 ## Rules for this ledger
 
 1. New entries are added, never reconciled away. If a later entry supersedes wording,

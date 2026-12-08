@@ -439,6 +439,15 @@ that segment or archive bytes exist or match them.
   and contains exactly one non-empty segment that is not already sealed;
 * the destination `archive/audit-<first>-<last>.jsonl` does not exist.
 
+On a fresh installation the `archive/` directory may not exist yet. The writer creates
+it when it initializes an installation (`src/audit_writer.py` `_initialize`), and the
+rotation itself creates the empty directory under the lock immediately before the
+rename, after the checks above, if it is still absent (P8.6 Task 02, F-P83-01). Only an
+empty directory is created: a missing declared archive is an integrity failure long
+before this point, no audit file is touched, and a creation failure aborts the rotation
+with `ARCHIVE_DIRECTORY_NOT_CREATED` before anything is renamed. `--status` and
+`--dry-run` never create it.
+
 `--dry-run` performs exactly the same verification and prints the plan without
 changing anything — it does not even create the lock file. The real run
 re-verifies under the lock, re-checks that the journal's size, mtime and
