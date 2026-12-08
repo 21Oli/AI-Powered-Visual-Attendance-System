@@ -181,6 +181,526 @@ Do not pre-fill acceptance here. “Implemented,” “reviewed,” “evidence 
   final close-out (P8.5). Neither was executed.
 - **P8.4–P8.5 status: NOT STARTED.**
 
+### Phase 8 — documentation checkpoints accepted by the owner WITH FINDINGS (2026-12-07)
+
+- Accepted by the owner: **P8.4.1** and **P8.4.2**, each as **ACCEPTED — PASS WITH FINDINGS**.
+- Acceptance authority: project owner. The owner explicitly authorized recording both
+  checkpoints in this ledger on **2026-12-07**.
+- Acceptance recorded here: **2026-12-07**.
+
+**P8.4.1 — Documentation Inventory and Audit**
+
+- Disposition: **ACCEPTED — PASS WITH FINDINGS**.
+- Evidence: `docs/P8_4_1_DOCUMENTATION_AUDIT_REPORT.md`
+  (SHA-256 `b21349ddbead33aab47872cde6659729d6f2bba7e58ecfb09d45f8052a7bde6c`).
+- Scope: read-only documentation inventory and audit; no file was created or modified by
+  the audit itself.
+- Findings: **DOC-01 through DOC-18** retained with their recorded severities and
+  dispositions — **1 Critical, 3 High, 9 Medium, 4 Low, 1 Informational; 0 repaired,
+  0 closed**. Inventorying a documentation defect does not resolve it, and this record
+  does not close any of them.
+- Carry-forward findings recorded in the report remain **OPEN** and unchanged:
+  **F-P83-01** (Medium), **F-P83-02** (Low), **F-P82-03** (Informational).
+- Phase 6 **F1–F7** dispositions are unchanged by this record.
+
+**P8.4.2 — Security-Critical Documentation Corrections**
+
+- Disposition: **ACCEPTED — PASS WITH FINDINGS**.
+- Evidence (working-tree files at acceptance; modified but uncommitted):
+  - `README.md` — SHA-256
+    `0f08d5efe2d99dded06c8ccaec2ed65ec53920812aa49bb7493759bd988be7a9`
+  - `frontend/README.md` — SHA-256
+    `97b85c6f80ec2a2fa125a71fed0bc568747c5f2b89bce062ef8a609219d6d190`
+  - Verification evidence: the static checks executed during P8.4.2 (15-route inventory
+    table, 11-rule BFF allowlist table, 4-row role matrix, balanced code fences,
+    residual-claim searches returning nothing, no credentials introduced, audit-report
+    hash unchanged). No hash is recorded for that verification evidence because it is
+    conversation-scoped command output, not a file.
+- Scope: corrected API authentication and route inventory, session-cookie documentation,
+  RBAC permission documentation, frontend BFF allowlist documentation, and
+  checkpoint-scoped test counts (P8.2 evidence: backend **2,574 executions — 2,569
+  passed, 5 skipped, 0 failed, 0 errors**; frontend **111 passed across 4 files**). Those
+  numbers are P8.2 validation evidence, not the current size of either suite and not a
+  run performed during P8.4.2.
+- CSRF clarification (as accepted): the three state-changing user-administration routes
+  (`POST /users`, `PATCH /users/{user_id}/role`,
+  `POST /users/{user_id}/deactivate`) do not apply the explicit trusted-Origin guard, and
+  `SameSite=Lax` must not be treated as comprehensive CSRF protection. The read-only
+  `GET /users` route is **not** a state-changing operation and is not included in that
+  statement.
+- Application-code behaviour: **unchanged**. P8.4.2 modified documentation only
+  (`README.md` and `frontend/README.md`); no source, test or configuration file was
+  modified.
+- Findings: all previously open findings remain **OPEN** unless a separate accepted
+  disposition explicitly changed them. This record closes none of them.
+
+**Current checkpoint status at the close of P8.4.2** (supersedes earlier status lines for
+current status only; the historical entries above are unchanged)
+
+- P8.1 — **ACCEPTED, PASS WITH FINDINGS**.
+- P8.2 — **ACCEPTED, PASS WITH FINDINGS**.
+- P8.3 — **ACCEPTED, PASS WITH FINDINGS**.
+- P8.4.1 — **ACCEPTED, PASS WITH FINDINGS**.
+- P8.4.2 — **ACCEPTED, PASS WITH FINDINGS**.
+- P8.4.3–P8.4.8 — **NOT STARTED**.
+- P8.5 — **NOT STARTED**.
+- The “P8.4–P8.5 status: NOT STARTED” lines inside the P8.2 and P8.3 entries above are
+  historical statements about those moments and remain as written.
+- What this does **not** record: resolution of any documentation or implementation finding;
+  deployment readiness; production readiness; or any P8.4.3+ work.
+
+### Phase 8 — P8.4.3 accepted by the owner WITH FINDINGS (2026-12-07)
+
+**P8.4.3 — Project Status Documentation Re-baseline**
+
+- Disposition: **ACCEPTED — PASS WITH FINDINGS**.
+- Owner decision: **ACCEPTED**, by the project owner, on **2026-12-07**, with the
+  recording of this decision explicitly authorized by the owner.
+- Acceptance recorded here: **2026-12-07**.
+- Scope: `README.md`, `DEVELOPMENT_STATUS.md` and `CHANGELOG.md` — re-baselined
+  Phase 8 checkpoint status, open findings, known limitations, and replacement of the
+  obsolete “one known environment-coupled test failure” claim with checkpoint-scoped
+  P8.2 evidence (backend 2,574 executions — 2,569 passed, 5 skipped, 0 failed,
+  0 errors; frontend 111 passed across 4 files).
+- Evidence (working-tree files at acceptance; modified but uncommitted):
+  - `README.md` — SHA-256
+    `e51ccf6880d24c8b974a3a22070b8060812e688aec7f1154b6a5f63124de1355`
+  - `DEVELOPMENT_STATUS.md` — SHA-256
+    `182dfd1f379f9188f72a576be733d8c1ce34bb60674870446dcfd6d1fdd4fb4a`
+  - `CHANGELOG.md` — SHA-256
+    `f021f7d80ecd2924dce8b9a9b0b1fbfcd1e74a2ab7de46e0cd4725f9648879d3`
+  - Execution and verification evidence: the P8.4.3 execution summary in the project
+    conversation and its status-consistency correction, plus the textual checks run
+    against the three files (diff review, residual-claim searches, route/role/BFF
+    integrity re-checks, link-existence and table-shape checks, line-ending checks).
+    No P8.4.3 report file exists; the evidence is the documents themselves and that
+    recorded command output, so no hash is recorded for it.
+- Before this decision the three documents recorded P8.4.3 as **EXECUTION COMPLETE —
+  PENDING OWNER ACCEPTANCE** (corrected earlier the same day from an inaccurate
+  “NOT STARTED” wording). This entry is the owner decision that follows that
+  correction; it does not describe P8.4.3 as accepted at any earlier point.
+- **P8.4.2 security corrections remain intact** and were not altered by P8.4.3: the
+  15-route inventory, the session-cookie attribute table, the four-role permission
+  matrix, and the CSRF statement naming the three state-changing user-administration
+  routes (with read-only `GET /users` explicitly excluded) are preserved as accepted.
+- No application source code, test, configuration, dependency, database, camera or
+  biometric data was modified or accessed during P8.4.3.
+- Findings retained, none repaired or closed by this record:
+  - **DOC-01–DOC-18** — remain **OPEN** with their existing severities and
+    dispositions unchanged (1 Critical, 3 High, 9 Medium, 4 Low, 1 Informational;
+    0 repaired, 0 closed).
+  - **F-P83-01** — Medium, **OPEN**.
+  - **F-P83-02** — Low, **OPEN**.
+  - **F-P82-03** — Informational, **OPEN**.
+  - **F-P82-01** and **F-P82-02** — existing dispositions retained (first C1 run
+    used the global interpreter, corrected and closed; `vitest list` reported 76
+    while execution ran 111, execution authoritative).
+  - Phase 6 **F1–F7** — statuses and wording retained exactly as recorded above.
+- Limitation: **Markdown rendering and visual presentation were not verified.** The
+  verification was textual only; no rendered document was inspected, so this record
+  makes no claim about how the Markdown renders.
+
+**Current checkpoint status at the close of P8.4.3** (supersedes earlier status lines
+for current status only; every historical entry above is unchanged)
+
+- P8.1, P8.2, P8.3 — **ACCEPTED — PASS WITH FINDINGS**.
+- P8.4.1, P8.4.2, P8.4.3 — **ACCEPTED — PASS WITH FINDINGS**.
+- P8.4.4–P8.4.8 — **NOT STARTED**.
+- P8.5 — **NOT STARTED**.
+- The “P8.4–P8.5 status: NOT STARTED” lines inside the P8.2 and P8.3 entries and the
+  “P8.4.3–P8.4.8 — NOT STARTED” line inside the P8.4.2 status entry are historical
+  statements about those moments. They are superseded here, not rewritten.
+- What this does **not** record: resolution of any documentation, implementation,
+  deployment or security finding; deployment or production readiness; or any P8.4.4+
+  work.
+
+### Phase 8 — P8.4.4 accepted by the owner WITH FINDINGS (2026-12-07)
+
+**P8.4.4 — Operations Runbook**
+
+- Disposition: **ACCEPTED — PASS WITH FINDINGS**.
+- Owner decision: **ACCEPTED**, by the project owner, on **2026-12-07**, with this
+  recording explicitly authorized.
+- Acceptance recorded here: **2026-12-07**.
+- Evidence: `docs/OPERATIONS_RUNBOOK.md` — **744 lines, 39,898 bytes**, SHA-256
+  `c7156f03553582e68908c54b264795e0fa1ed46f5441d7e29ae1aac06cc14d5f`.
+- Scope: an operational runbook for a single-host, single-process deployment: component
+  map, prerequisites/installation, environment configuration summary, start/stop,
+  migration operations, audit-journal operations (including the F-P83-01 fresh-install
+  prerequisite), backup, restore/recovery, troubleshooting, security precautions, known
+  limitations, checklists and related documentation. Every claim carries an evidence
+  label (`SOURCE-VERIFIED`, `P8.3 EXECUTED`, `PHASE 6 EXECUTED`, `NOT VERIFIED`).
+- Limitations recorded in the accepted runbook, retained here:
+  - **Markdown rendering and visual presentation were not verified**; verification was
+    textual (diff, link-existence, table-shape, fence-balance, secret scan).
+  - Full backend serving startup and database-backed HTTP validation (health endpoint,
+    protected-endpoint `401`, controlled shutdown) remain **NOT VERIFIED** (F-P83-02).
+  - Real PostgreSQL migration application (`tools/run_migrations.py apply`) and real
+    production backup/restore remain **NOT VERIFIED**; P8.3 exercised synthetic local
+    backup and restore only.
+  - Real camera, biometric recognition, liveness, POSIX file-locking and external
+    deployment (CORS/TLS/reverse-proxy) behaviour remain **NOT VERIFIED**.
+  - F-P83-01 (Medium, **OPEN**) and every other existing open finding remain unchanged;
+    this acceptance repairs and closes nothing.
+- Historical note: `docs/OPERATIONS_RUNBOOK.md` is an untracked working-tree file at the
+  time of this record, like the P8.4.1 audit report.
+
+**Current checkpoint status at the close of P8.4.4** (supersedes earlier status lines
+for current status only; every historical entry above is unchanged)
+
+- P8.4.1, P8.4.2, P8.4.3, P8.4.4 — **ACCEPTED — PASS WITH FINDINGS**.
+- P8.4.5–P8.4.8 — **NOT STARTED**.
+- P8.5 — **NOT STARTED**.
+- The earlier "P8.4.4–P8.4.8 — NOT STARTED" and "P8.4.3–P8.4.8 — NOT STARTED" lines
+  inside previous entries are historical statements about those moments. They are
+  superseded here, not rewritten.
+- What this does **not** record: resolution of any documentation, implementation,
+  deployment or security finding; deployment or production readiness; or any P8.4.5+
+  work.
+
+### Phase 8 — P8.4.5 accepted by the owner WITH FINDINGS (2026-12-07)
+
+**P8.4.5 — Configuration Reference and Known Limitations**
+
+- Disposition: **ACCEPTED — PASS WITH FINDINGS**.
+- Owner decision: **ACCEPTED**, by the project owner, on **2026-12-07**, with the
+  recording of this decision explicitly authorized by the owner.
+- Acceptance recorded here: **2026-12-07**.
+- Evidence: `docs/CONFIGURATION_AND_LIMITATIONS.md` — **531 lines, 34,396 bytes**,
+  SHA-256 `f98c979967c1b537af34d5a59fa751e399425df77b62977914aaa455be32c004`
+  (untracked working-tree file at the time of this record).
+- Scope: a configuration reference and known-limitations register covering runtime and
+  frontend environment variables with source-verified defaults and failure behaviour,
+  session-cookie and session-policy constants, trusted-origin requirements, the CSRF
+  status of the user-administration routes, deployment limits, the findings register and
+  the unverified-behaviour register.
+- **Targeted accuracy corrections included** (owner-requested review of two statements,
+  both confirmed against source and corrected before acceptance):
+  - **BFF allowlist.** Exactly **eleven** method/path rules are proxied, **including
+    `GET /api/v1/health`**. The correct classification is **seven business endpoints +
+    one health route + three authentication routes**. The earlier wording ("eight
+    business endpoints", plus a statement that `GET /health` was not proxied) was
+    inaccurate and is corrected. The four `/api/v1/users*` routes are the only served
+    routes the BFF does not proxy. Source evidence:
+    `frontend/src/lib/server/proxy.ts` (`ROUTE_RULES`, 11 entries, six with
+    `forwardsOrigin: true`) and `frontend/tests/proxy.test.ts`.
+  - **Compose `POSTGRES_PASSWORD`.** It has **no default** and no `:-` fallback in
+    `docker-compose.yml`, so Compose substitutes an empty string (with a warning) when
+    the variable is unset and the official PostgreSQL image then refuses to initialise:
+    a value is mandatory in practice but is **not** enforced by Compose interpolation.
+    `POSTGRES_USER` keeps the default `attendance_admin` and `POSTGRES_DB` the default
+    `attendance`. No credential value is recorded anywhere.
+- Findings retained, none repaired, closed or downgraded by this record:
+  - **DOC-01–DOC-18** — remain **OPEN** with their existing severities and
+    dispositions (1 Critical, 3 High, 9 Medium, 4 Low, 1 Informational; 0 repaired,
+    0 closed).
+  - **F-P83-01** — Medium, **OPEN**.
+  - **F-P83-02** — Low, **OPEN**.
+  - **F-P82-03** — Informational, **OPEN**.
+  - **F-P82-01** and **F-P82-02** — existing dispositions retained.
+  - Phase 6 **F1–F7** — statuses and wording retained exactly as recorded above.
+- The record makes no claim of deployment or production readiness, and no claim that
+  any unverified behaviour was validated.
+- Limitation: **Markdown rendering and visual presentation were not verified.** The
+  checks performed were textual (hash, line/byte count, link existence, fence balance,
+  secret scan); no rendered document was inspected.
+
+**Current checkpoint status at the close of P8.4.5** (supersedes earlier status lines
+for current status only; every historical entry above is unchanged)
+
+- P8.4.1, P8.4.2, P8.4.3, P8.4.4, P8.4.5 — **ACCEPTED — PASS WITH FINDINGS**.
+- P8.4.6–P8.4.8 — **NOT STARTED**.
+- P8.5 — **NOT STARTED**.
+- The "P8.4.5–P8.4.8 — NOT STARTED" line inside the P8.4.4 status entry is a historical
+  statement about that moment. It is superseded here, not rewritten.
+- What this does **not** record: resolution of any documentation, implementation,
+  deployment or security finding; deployment or production readiness; or any P8.4.6+
+  work.
+
+### Phase 8 — P8.4.6 accepted by the owner WITH FINDINGS (2026-12-07)
+
+**P8.4.6 — API Reference and Documentation Index**
+
+- Disposition: **ACCEPTED — PASS WITH FINDINGS**.
+- Owner decision: **ACCEPTED**, by the project owner, on **2026-12-07**, with the
+  recording of this decision explicitly authorized by the owner.
+- Acceptance recorded here: **2026-12-07**.
+- Evidence:
+  - `docs/API_REFERENCE.md` — **789 lines, 43,596 bytes**, SHA-256
+    `c08108ff651e1ef776955403f8248060f13e3c11ec15c500cab7187b6e0229fa`.
+  - `docs/README.md` — **194 lines, 17,203 bytes**, SHA-256
+    `efdcaac183f4ba894528380116db305b1ee01b343ff10533ed83cab2032e5e60`.
+  - Both are untracked working-tree files at the time of this record.
+- Scope accepted:
+  - `docs/API_REFERENCE.md` — the backend HTTP contract as implemented: the 15 served
+    routes grouped as health, authentication, employee and attendance, and
+    user administration; authentication; the four-role permission matrix;
+    request/response payloads; the documented error codes; trusted-Origin rules
+    including the retained CSRF limitation on the three state-changing
+    user-administration routes; audit and persistence behaviour; and the limitations
+    register.
+  - `docs/README.md` — a documentation index with categories A–F and the
+    Current / Evidence / Historical / Authoritative labels, plus the insertion-only
+    `## Documentation` navigation section added to `README.md`.
+- Link validation recorded at execution: all 60 index links and all 10 API-reference
+  cross-document links resolved; no target outside this repository.
+- **Limitations recorded and retained:**
+  - **Markdown rendering and visual presentation were not verified.** Verification was
+    textual (hash, line/byte counts, link existence, fence balance, secret scan); no
+    rendered document was inspected.
+  - Full runtime/API validation against a running database-backed server was **not**
+    performed for this checkpoint (see F-P83-02).
+  - No claim of deployment or production readiness is made by this record.
+- Findings retained, none repaired, closed or downgraded by this record:
+  - **DOC-01–DOC-18** — remain **OPEN** with their existing severities and dispositions
+    (0 repaired, 0 closed).
+  - **F-P83-01** — Medium, **OPEN**. **F-P83-02** — Low, **OPEN**. **F-P82-03** —
+    Informational, **OPEN**.
+  - **F-P82-01**, **F-P82-02** and Phase 6 **F1–F7** — existing dispositions retained.
+
+**Current checkpoint status at the close of P8.4.6** (supersedes earlier status lines
+for current status only; every historical entry above is unchanged)
+
+- P8.4.1, P8.4.2, P8.4.3, P8.4.4, P8.4.5, P8.4.6 — **ACCEPTED — PASS WITH FINDINGS**.
+- P8.4.7–P8.4.8 — **NOT STARTED**.
+- P8.5 — **NOT STARTED**.
+- The "P8.4.6–P8.4.8 — NOT STARTED" line inside the P8.4.5 status entry is a historical
+  statement about that moment. It is superseded here, not rewritten.
+- What this does **not** record: resolution of any documentation, implementation,
+  deployment or security finding; deployment or production readiness; or any P8.4.7+
+  work.
+
+**P8.4.7 — Troubleshooting Guide and Contributor Guidance**
+
+- Disposition: **ACCEPTED — PASS WITH FINDINGS**.
+- Owner decision: **ACCEPTED**, by the project owner, on **2026-12-07**, with the
+  recording of this decision explicitly authorized by the owner.
+- Acceptance recorded here: **2026-12-07**.
+- Evidence — the corrected files, in the state accepted:
+  - `docs/TROUBLESHOOTING.md` — **1,084 lines, 57,815 bytes**, SHA-256
+    `773b8d240fdb4827a27764b119ae5e98d37297eb604044417e787d9778881563`.
+  - `CONTRIBUTING.md` — **451 lines, 20,817 bytes**, SHA-256
+    `5f22efddb775fdbc6f91d3414867c85499881e0c7e447ebd012b14e893404722`.
+  - `docs/README.md` — **203 lines, 18,372 bytes**, SHA-256
+    `051bee3a1f1d8ed0df311cbb51138183dc441d4f5be433016cdc22cbb91aea27`.
+  - All three are untracked working-tree files at the time of this record; recording
+    this acceptance staged, committed and altered nothing.
+- Scope accepted:
+  - `docs/TROUBLESHOOTING.md` — a symptom-first troubleshooting guide (§1–§11) covering
+    startup and configuration, the schema gate and migrations, database connectivity,
+    authentication and sessions, camera and browser behaviour, uploads and recognition,
+    frontend/API integration, audit and ledger integrity, and escalation with the
+    evidence to collect.
+  - `CONTRIBUTING.md` — contributor guidance: repository layout, prerequisites and the
+    pinned versions, local setup, the backend and frontend test commands, the Windows
+    shell variants, code and review conventions, environment and secrets handling, and
+    the prohibited-changes list.
+  - `docs/README.md` — index integration for both new documents, the
+    dated-not-live phase-status paragraph, and the clarified §A `README.md` row; the
+    label definitions themselves are unchanged.
+- Corrections applied in the authorized P8.4.7 correction pass (documentation only):
+  1. `docs/TROUBLESHOOTING.md` §6.3 — retry guidance split into read-only and mutating
+     paths, because one 503 response code covers both `not_applied` and
+     `DATABASE_OUTCOME_UNKNOWN` in `src/api.py`; a blind retry of a mutation is no
+     longer presented as safe.
+  2. `docs/TROUBLESHOOTING.md` §11.6 — fresh-install rotation remediation rewritten as
+     a four-step sequence in runbook order: stop the application, create only the
+     `archive/` directory, run the read-only `--status` diagnostic, then seal and run
+     `audit_verify`; POSIX and PowerShell invocations given.
+  3. `docs/TROUBLESHOOTING.md` §5.8 — the read-only `status` diagnostic retained and
+     `apply` gated behind a verified backup, with an explicit statement that a verified
+     **database** backup is **NOT VERIFIED** (no dump tool is provided, and none was
+     taken during P8.3).
+  4. `CONTRIBUTING.md` §5 — contributor commands separated into Bash, PowerShell and
+     cmd blocks with Windows notes; version requirements and pins unchanged.
+  5. `docs/README.md` — added the "phase status is dated, not live" paragraph beneath
+     the label table and clarified the §A `README.md` row.
+- Verification recorded at acceptance — textual only:
+  - Link targets re-measured on the accepted files: `docs/TROUBLESHOOTING.md` 9/9,
+    `CONTRIBUTING.md` 10/10, `docs/README.md` 61/61 resolved; **0 unresolved**, and no
+    target outside this repository.
+  - Code fences balanced in all three files (8 / 18 / 0 — every count even).
+  - No heading-level jumps in any of the three files.
+  - Secret scan clean: the only matches were prose forbidding committed secrets; no
+    credential, key or token value appears in any of the three files.
+- **Limitations recorded and retained:**
+  - **Markdown rendering and visual presentation were not verified.** Verification was
+    textual (SHA-256, line/byte counts, link resolution, fence balance, heading levels,
+    secret scan); no rendered document was inspected.
+  - No troubleshooting procedure in `docs/TROUBLESHOOTING.md` was re-executed against a
+    live system for this record; the procedures are sourced from the codebase and the
+    P8.3 evidence, not newly exercised.
+  - **F-P83-01** is documented, not repaired, by these files.
+  - No claim of deployment or production readiness is made by this record.
+- Findings retained, none repaired, closed or downgraded by this record:
+  - **DOC-01–DOC-18** — remain **OPEN** with their existing severities and dispositions
+    (0 repaired, 0 closed).
+  - **F-P83-01** — Medium, **OPEN**. **F-P83-02** — Low, **OPEN**. **F-P82-03** —
+    Informational, **OPEN**.
+  - **F-P82-01**, **F-P82-02** and Phase 6 **F1–F7** — existing dispositions retained.
+- Entry method: this is a new entry appended before the rules; no earlier entry was
+  edited, reconciled or removed (rules 1 and 2).
+
+**Current checkpoint status at the close of P8.4.7** (supersedes earlier status lines
+for current status only; every historical entry above is unchanged)
+
+- P8.4.1, P8.4.2, P8.4.3, P8.4.4, P8.4.5, P8.4.6, P8.4.7 —
+  **ACCEPTED — PASS WITH FINDINGS**.
+- P8.4.8 — **NOT STARTED**.
+- P8.5 — **NOT STARTED**.
+- The "P8.4.7–P8.4.8 — NOT STARTED" line inside the P8.4.6 status entry is a historical
+  statement about that moment. It is superseded here, not rewritten.
+- What this does **not** record: resolution of any documentation, implementation,
+  deployment or security finding; deployment or production readiness; approval of
+  P8.4.8 or P8.5; or any change to source code, tests, configuration, dependencies,
+  migrations, the database or biometric data.
+
+**P8.4.8 — Final Documentation Consistency and Release Readiness Review**
+
+- Disposition: **ACCEPTED — PASS WITH FINDINGS**.
+- Owner decision: **ACCEPTED**, by the project owner, on **2026-12-08**, with the
+  recording of this decision explicitly authorized by the owner.
+- Acceptance recorded here: **2026-12-08**.
+- Acceptance covers two executables presented as one review: the P8.4.8 documentation
+  consistency and release-readiness audit, and the targeted correction pass it produced.
+- Evidence — the audit report, in the state accepted:
+  - `docs/P8_4_8_FINAL_DOCUMENTATION_CONSISTENCY_AUDIT_REPORT.md` — **725 lines,
+    45,997 bytes**, SHA-256
+    `c6f2be0dfc970a6433afc4aa06e4ebc3b019daa036f1d08caadb055692d2f94f`.
+  - The report is untracked at the time of this record; recording this acceptance
+    staged, committed and altered nothing, and the report was not edited by the
+    correction pass.
+- Evidence — the corrected files, in the state accepted (the six files the correction
+  pass changed):
+  - `README.md` — **788 lines, 44,475 bytes**, SHA-256
+    `a42aaaef161a4d5d4582b8aad39b5b11c6a5ad77cd4cfe91df9663f3c8074b01`.
+  - `DEVELOPMENT_STATUS.md` — **5,912 lines, 360,017 bytes**, SHA-256
+    `47d4696e8bc0942621c32d8cd9983ad520e754178bc40f3a7e1e9798c8be3dc7`.
+  - `CHANGELOG.md` — **2,155 lines, 263,673 bytes**, SHA-256
+    `40a1d0d76e7583bfe8f14c8dba3f7950256f08a00e6b2fe30fc26d7e53cd74f3`.
+  - `docs/P8_4_1_DOCUMENTATION_AUDIT_REPORT.md` — **1,259 lines, 71,251 bytes**,
+    SHA-256 `4e5fd303a1c3702de79043fb00f167fb00322baf4dad65f61067e4859d8ff761`.
+  - `docs/OPERATIONS_RUNBOOK.md` — **751 lines, 40,591 bytes**, SHA-256
+    `642ea9ceebadc5362607d7bdb7b2bf5e97cba5b54ddd77d051772ec2de472b14`.
+  - `docs/README.md` — **207 lines, 20,103 bytes**, SHA-256
+    `3dca5a44f9d83cced45c2ec57ecc53ea51fafc8d631a881e3a2791c84ad3896b`.
+  - `ARCHITECTURE.md` (SHA-256 `5a862535ec3405c13c89207257f403be9be0abff3ea0fe1ac1d651c4e4085592`)
+    and `DB_DESIGN.md` (SHA-256 `5f78e4ab234283b306ef3b28377759381dd189578656382dbab7bb2d862b4566`)
+    were authorized by the correction pass but required no change; their content and
+    hashes are unchanged.
+  - Working tree at acceptance: branch `main`, HEAD
+    `4af1b01475018777fd9448f74bbfdddf59cbeaa6`, nothing staged or committed; the six
+    corrected files are the same set already modified or untracked before this review.
+- Scope accepted:
+  - The audit — the full documentation set (62 Markdown files) reviewed for consistency,
+    claim accuracy and release readiness against source (`src/api.py`, `proxy.ts`,
+    configuration, database and startup modules) and the P8.1–P8.3 reports; 154 link
+    targets checked (153 resolved, 1 broken), code fences balanced, heading hierarchy
+    intact, secret scan clear; disposition **PASS WITH FINDINGS** for documentation
+    readiness, with **release packaging readiness FAIL** on the licence, security policy,
+    ignored build logs and the changelog gap; documentation, software and deployment
+    readiness kept explicitly separate.
+  - The correction pass — C1 to C8 applied to the authorized files only: Phase 8 status
+    re-baselined in `README.md` and `DEVELOPMENT_STATUS.md`; `CHANGELOG.md` given a
+    P8.4.4–P8.4.8 section; `CONTRIBUTING.md` and `docs/TROUBLESHOOTING.md` added to the
+    root README documentation navigation; the broken `DEVELOPMENT_STATUS.md` link in the
+    P8.4.1 report repaired to `../DEVELOPMENT_STATUS.md`; the runbook's obsolete
+    "planned separately (P8.4.5)" wording replaced with a link and §14 cross-references
+    added; the `CHANGELOG.md` and P8.4.8 report rows added to the documentation index;
+    the Phase 3 "eight endpoints" row clarified as the Phase 3 checkpoint superseded by
+    the 15-route surface; and `ARCHITECTURE.md`/`DB_DESIGN.md` relabelled as foundational,
+    incomplete reference material with their findings still named.
+- Corrections applied during this review, before acceptance (documentation only):
+  1. `README.md` — the status paragraph replaced the "P8.4.3 pending / P8.4.4–P8.4.8 NOT
+     STARTED" wording with P8.4.1–P8.4.7 **ACCEPTED — PASS WITH FINDINGS (2026-12-07)**,
+     P8.4.8 **EXECUTION COMPLETE — PENDING OWNER ACCEPTANCE** and P8.5 **NOT STARTED**,
+     and named the ledger's newest status block as authoritative over it.
+  2. `DEVELOPMENT_STATUS.md` — the CURRENT POSITION line, the Phase 8 row of the phase
+     table and the Phase 8 checkpoint table re-baselined (one row per P8.4.1–P8.4.8 plus
+     P8.5), with P8.4.3–P8.4.7 accepted and P8.4.8 pending; the Phase 3 row now states
+     that its eight endpoints describe the Phase 3 checkpoint and were superseded by the
+     15-route surface, without altering the Phase 3 result.
+  3. `CHANGELOG.md` — new `[Unreleased]` section `Phase 8, P8.4.4–P8.4.8` recording the
+     runbook, configuration reference and known limitations, API reference and index,
+     troubleshooting guide and contributor guidance, and the P8.4.8 audit as executed and
+     pending, with the earlier P8.4 section preserved verbatim; no commit hash, version
+     or deployment event was invented.
+  4. `docs/P8_4_1_DOCUMENTATION_AUDIT_REPORT.md` — DOC-14's quoted claim link repaired
+     only; the quoted text, the finding's meaning and its status are unchanged, and the
+     repair does not close DOC-14 or DOC-15.
+  5. `docs/OPERATIONS_RUNBOOK.md` — §4 now points to
+     `docs/CONFIGURATION_AND_LIMITATIONS.md` as the authoritative configuration
+     reference (with a troubleshooting cross-reference) instead of describing it as
+     planned; §14 links the index, API reference, configuration reference and
+     troubleshooting guide. No procedure, command, exit code, safety boundary or
+     retained finding was altered.
+  6. `docs/README.md` — `CHANGELOG.md` added to §A as a **Current** change record, the
+     P8.4.8 report added to the evidence section as execution-complete and pending
+     acceptance, the "every document" claim replaced with an accurate statement about
+     `reports/` and `tmp/`, and the `ARCHITECTURE.md`/`DB_DESIGN.md` labels qualified as
+     foundational and incomplete (Decision log stops at P5.6 — **DOC-12**; Phase 3 title
+     and scope — **DOC-17**), neither described as resolved.
+- Verification recorded at acceptance — textual only:
+  - Link targets re-measured on the six corrected files: `README.md` 14/14,
+    `DEVELOPMENT_STATUS.md` 14/14, `CHANGELOG.md` 0 links, the P8.4.1 report 1/1,
+    `docs/OPERATIONS_RUNBOOK.md` 13/13 and `docs/README.md` 63/63 resolved —
+    **0 unresolved**; the audit report's pre-existing single broken link is now the only
+    repaired target in the set.
+  - Code fences balanced in all six files (22 / 2 / 0 / 20 / 28 / 0 — every count even).
+  - No heading-level jumps in any of the six files.
+  - Index coverage re-checked: no unindexed `docs/*.md` and no unindexed root `*.md`.
+  - Secret scan clean: no DSN, credential, token, private key or personal/biometric value
+    in any corrected file.
+  - Immutability confirmed immediately before this entry: the audit report still hashes
+    `c6f2be0d…f94f` and this ledger still hashed
+    `8f5f78fe84799ba4caec8146353cb658d8a4406c1747d64d2459e0286488ebc2` at 565 lines /
+    34,894 bytes.
+- **Limitations recorded and retained:**
+  - **Markdown rendering and visual presentation of the corrected documents were not
+    verified.** All checks were textual (SHA-256, line and byte counts, link resolution,
+    fence balance, heading levels, secret scan); no rendered page or table was inspected.
+  - **Release packaging remains non-ready.** The licence and security-policy absence, the
+    ignored build logs and the changelog gap are documented, not supplied, by this review;
+    packaging readiness stays **FAIL**.
+  - No test suite was executed, no service started, no database contacted and no migration
+    run for this review; its evidence is the P8.1–P8.3 records plus source reading.
+  - **F-P83-01** is documented, not repaired. No claim of software, deployment or
+    production readiness is made by this record, and documentation readiness is not
+    software readiness.
+- Findings recorded and retained, none repaired, closed or downgraded by this record:
+  - New findings from this review, all **OPEN**: **F-P848-01** Medium (stale phase status
+    in `README.md`/`DEVELOPMENT_STATUS.md`), **F-P848-02** Medium (changelog gap for
+    P8.4.4–P8.4.7), **F-P848-03** Low (root README navigation omissions), **F-P848-04** Low
+    (the single broken relative link), **F-P848-05** Low (runbook's obsolete forward
+    reference and missing cross-references), **F-P848-06** Low (`CHANGELOG.md` absent from
+    the index), **F-P848-07** Informational (Phase 3 eight-endpoint count reads as
+    current), **F-P848-08** Informational (architecture and database labels read as
+    current).
+  - Those eight findings were **corrected in the documents during the pass** but are
+    **not closed** by this acceptance; closing them is a separate owner decision.
+  - **DOC-01–DOC-18** — remain **OPEN** with their existing severities and dispositions
+    (0 repaired, 0 closed); the P8.4.1 link repair closed nothing.
+  - **F-P83-01** — Medium, **OPEN**. **F-P83-02** — Low, **OPEN**. **F-P82-03** —
+    Informational, **OPEN**.
+  - **F-P82-01**, **F-P82-02** and Phase 6 **F1–F7** — existing dispositions retained.
+- Entry method: this is a new entry appended before the rules; no earlier entry was
+  edited, reconciled or removed (rules 1 and 2). It records the owner's decision and
+  changes only this ledger.
+
+**Current checkpoint status at the close of P8.4.8** (supersedes earlier status lines
+for current status only; every historical entry above is unchanged)
+
+- P8.4.1, P8.4.2, P8.4.3, P8.4.4, P8.4.5, P8.4.6, P8.4.7, P8.4.8 —
+  **ACCEPTED — PASS WITH FINDINGS**.
+- P8.5 — **NOT STARTED**.
+- The "P8.4.8 — **NOT STARTED**" line inside the close-of-P8.4.7 status block is a
+  historical statement about that moment. It is superseded here, not rewritten.
+- What this does **not** record: closure of any documentation, implementation, deployment
+  or security finding — including the eight findings this review corrected in the
+  documents; release packaging readiness; deployment or production readiness; approval
+  of P8.5; or any change to source code, tests, configuration, dependencies, migrations,
+  the database or biometric data.
+
 ## Rules for this ledger
 
 1. New entries are added, never reconciled away. If a later entry supersedes wording,

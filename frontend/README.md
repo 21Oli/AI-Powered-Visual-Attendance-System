@@ -3,17 +3,21 @@
 Next.js 16 (App Router) + TypeScript + CSS Modules dashboard for the
 AI-Powered Visual Attendance System.
 
-**Status: P4.7 complete — all four dashboard screens are functional.** P4.1–P4.6.5
-plus the System Status screen (P4.7) are implemented, and every automated
-frontend check passes (457 tests, lint, typecheck, build, unchanged
-dependencies). System Status reports backend API **liveness only**, and the screen
-says so. P4.8 is closed as already satisfied by P4.5–P4.7 (documentation only, no
-additional implementation), and P4.9 completed the final regression and
-acceptance review: **Phase 4 is accepted for its documented scope**, with the
-limitations below still unresolved.
-No live backend has been verified: the FastAPI startup gate requires PostgreSQL,
-which this phase is not authorized to connect to. No browser was driven and no
-deployment was performed or validated.
+**Status: Phase 4 accepted for its documented scope; Phase 5 added authentication
+and role-aware UI; Phase 6 added the container path.** The four dashboard screens
+(Overview, Employees, Attendance, System Status) are functional, and every
+dashboard route now sits behind a sign-in screen with role-aware navigation
+(`docs/P5_7_FRONTEND_AUTHENTICATION.md`, `docs/P5_8_ROLE_AWARE_UI_SECURITY.md`).
+System Status reports backend API **liveness only**, and the screen says so.
+Acceptance status for every phase is recorded in
+`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`; this document does not restate it.
+
+**No authenticated end-to-end dashboard flow has been validated.** The backend's
+startup gate requires PostgreSQL, and P8.3 could not complete PostgreSQL-backed
+serving validation, so every proxy, authentication, session and Overview check
+described below was exercised with mocked responses, development fixtures or a
+backend that was not serving. No browser was driven and no deployment was
+performed or validated. Nothing here is a production-readiness claim.
 
 ---
 
@@ -29,7 +33,7 @@ deployment was performed or validated.
 ```bash
 cd frontend
 npm ci            # reproducible install from package-lock.json
-npm run dev       # http://localhost:3000 → redirects to /overview
+npm run dev       # http://localhost:3000 → /overview, or /login when signed out
 ```
 
 ### Backend configuration (server-only)
@@ -52,6 +56,14 @@ Rules the code enforces:
   `503 BACKEND_NOT_CONFIGURED` / `BACKEND_CONFIGURATION_INVALID` instead of a
   guessed destination.
 * Without it, the Overview shows a real unavailable state — never fixture data.
+
+**Backend-side configuration (not a frontend variable).** The FastAPI backend must
+list this dashboard's origin in `ATTENDANCE_TRUSTED_ORIGINS`. The same-origin BFF
+forwards the browser's `Origin` unchanged, and the backend refuses login, logout
+and the cookie-authenticated mutations from an origin it does not trust with
+`403 ORIGIN_NOT_ALLOWED`. A dashboard served from an origin missing from that list
+can therefore load but cannot sign in. The list is backend configuration — never
+a `NEXT_PUBLIC_*` value, and it is never exposed to the browser.
 
 ### Development fixtures (optional)
 
@@ -89,19 +101,28 @@ DASHBOARD_DATA_MODE=fixtures
 | Route | Area | State |
 |---|---|---|
 | `/` | — | redirects to `/overview` |
+| `/login` | Sign in | **functional** — username/password form; the only route outside the authenticated shell |
 | `/overview` | Overview | **functional** (dynamic) |
 | `/employees` | Employees | **functional** (client component) |
 | `/attendance` | Attendance | **functional** — read-only journal + operator check-out (dynamic) |
 | `/system-status` | System Status | **functional** — backend API health (dynamic) |
-| `/api/v1/backend/[...path]` | — | **proxy** (dynamic, server-only) |
+| `/api/v1/backend/[...path]` | — | **BFF proxy** (dynamic, server-only) |
+| `/api/v1/auth/[action]` | — | **BFF auth boundary** (dynamic, server-only) — `login`, `me`, `logout` |
 | any other path | — | `not-found` |
+
+Every dashboard route is wrapped by `RequireAuth` (a client-side guard; see
+"Authentication and authorization"), and pages whose data needs a permission are
+additionally wrapped by `RequirePermission`.
 
 ## API architecture
 
 ```text
 Browser
-  │  same-origin fetch, no backend origin, no credentials in the bundle
+  │  same-origin fetch only: no backend origin, no token, no credential in the bundle
   ▼
+AuthProvider (client)  ─┬─► /api/v1/auth/{login,me,logout}   auth BFF
+  │                     │
+  ▼                     ▼
 Overview / Employees / Attendance (client components)
   ▼
 src/lib/api/client.ts        typed JSON transport, response validation
@@ -112,6 +133,10 @@ BACKEND_BASE_URL             server-only env
   ▼
 FastAPI (loopback)  →  PostgreSQL / JSONL journal
 ```
+
+The browser never learns `BACKEND_BASE_URL` and never holds a token: the
+credential is the backend's `va_session` cookie, which the browser attaches to
+`/api/v1/...` requests on its own and the BFF forwards unchanged.
 
 | Module | Responsibility |
 |---|---|
@@ -139,21 +164,40 @@ FastAPI (loopback)  →  PostgreSQL / JSONL journal
 | `src/components/employees/` | directory, pagination, create form, detail/rename |
 | `src/components/ui/` | `TextField`, `ConfirmDialog`, `StatusMessage` |
 | `src/app/api/v1/backend/[...path]/route.ts` | thin Route Handler adapter |
+| `src/app/api/v1/auth/[action]/route.ts` | the auth BFF boundary — same allowlist and transport |
+| `src/app/login/page.tsx` | the sign-in route (outside the dashboard group) |
+| `src/lib/api/auth.ts` | `login`, `logout` and `/me` calls; never touches the token |
+| `src/lib/auth/AuthProvider.tsx` | session state: `loading`, `authenticated`, `unauthenticated`, `error` |
+| `src/lib/auth/useAuthorization.ts` | `ready` / `can(permission)` for the signed-in role |
+| `src/lib/auth/paths.ts` | `loginPathFor` / `safeReturnPath` — the only source of redirect targets |
+| `src/lib/auth/session-events.ts` | one-way notice that a protected request answered `401` |
+| `src/lib/authz/permissions.ts` | presentation-layer mirror of the backend matrix (not enforcement) |
+| `src/lib/navigation.ts` | `NAV_ITEMS` with the permission each area requires |
+| `src/components/auth/` | `RequireAuth`, `RequirePermission`, `LoginForm`, `UserMenu`, status screens |
 
-### Proxy allowlist
+### BFF allowlist (11 rules)
 
-Exactly the eight published method/path pairs — nothing else is reachable:
+Exactly eleven method/path pairs — the eight business routes plus the three
+authentication routes — and nothing else is reachable through either BFF entry
+point. There is no wildcard, no arbitrary method and no client-supplied upstream
+URL anywhere in the table (`src/lib/server/proxy.ts`, `ROUTE_RULES`).
 
-```
-GET   /api/v1/health
-POST  /api/v1/employees
-GET   /api/v1/employees
-GET   /api/v1/employees/{employee_id}
-PATCH /api/v1/employees/{employee_id}
-POST  /api/v1/employees/{employee_id}/deactivate
-GET   /api/v1/attendance
-POST  /api/v1/attendance/{employee_id}/checkout
-```
+| Method | Path | `va_session` forwarded | `Origin` forwarded | `Set-Cookie` returned | Body accepted |
+|---|---|---|---|---|---|
+| `GET` | `/api/v1/health` | no | no | no | no |
+| `POST` | `/api/v1/auth/login` | no (none yet) | yes | yes | yes |
+| `GET` | `/api/v1/auth/me` | yes | no | no | no |
+| `POST` | `/api/v1/auth/logout` | yes | yes | yes | no |
+| `POST` | `/api/v1/employees` | yes | yes | no | yes |
+| `GET` | `/api/v1/employees` | yes | no | no | no |
+| `GET` | `/api/v1/employees/{employee_id}` | yes | no | no | no |
+| `PATCH` | `/api/v1/employees/{employee_id}` | yes | yes | no | yes |
+| `POST` | `/api/v1/employees/{employee_id}/deactivate` | yes | yes | no | no |
+| `GET` | `/api/v1/attendance` | yes | no | no | no |
+| `POST` | `/api/v1/attendance/{employee_id}/checkout` | yes | yes | no | no |
+
+The backend's four user-administration routes (`/api/v1/users...`) are **not** in
+this table: the dashboard has no user-management screen and cannot reach them.
 
 Security behaviour:
 
@@ -165,9 +209,11 @@ Security behaviour:
 * **Query policy.** Only `after` and `limit` are accepted, and only on the
   employee list; `limit` must be a positive integer ≤ 4 digits. Every other
   route rejects any query parameter.
-* **Body policy.** A body is forwarded only for `POST /employees` and
-  `PATCH /employees/{id}`, capped at 4 KiB. Checkout never gets a body, even if
-  one is supplied.
+* **Body policy.** A body is forwarded only where the matched rule allows one —
+  `POST /auth/login`, `POST /employees` and `PATCH /employees/{id}` — capped at
+  4 KiB (`PROXY_MAX_BODY_BYTES`), with a larger body refused as
+  `413 PROXY_REQUEST_INVALID`. Checkout, logout and every other route forward no
+  body even if one is supplied.
 * **Redirects are never followed** (`redirect: "manual"`); a 3xx becomes
   `502 BACKEND_REDIRECT_REFUSED`, so traffic cannot leave the trusted origin.
 * **Failures are sanitized**: `502 BACKEND_UNAVAILABLE`, `504 BACKEND_TIMEOUT`,
@@ -179,24 +225,116 @@ Security behaviour:
   authenticated. The cookie path is not widened to make a proxy path work.
 * **Session forwarding.** The `va_session` cookie is forwarded — extracted and
   syntax-checked, never logged, never persisted, never put in a query or a
-  response body — only for the eight allowlisted authenticated business routes
-  and for `/api/v1/auth/{me,logout}`. Login and the public health route never
-  receive it. The allowlist is matched *before* the header is attached, the
-  destination stays the fixed server-only origin, and no client header
-  (`Origin` excepted on login/logout and on the four cookie-authenticated
-  mutations — see below) is passed through. The backend still validates the
-  session and decides RBAC: a missing, malformed or stale cookie is forwarded
-  as no cookie at all and the backend's own 401/403 is preserved.
+  response body — only on the ten rules that can carry an ambient credential:
+  the eight business routes plus `/api/v1/auth/me` and `/api/v1/auth/logout`.
+  Login (there is no session yet) and the public health route never receive it.
+  The allowlist is matched *before* the header is attached, the destination
+  stays the fixed server-only origin, and no client header (`Origin` excepted on
+  the six rules above) is passed through. The backend still validates the
+  session and decides RBAC: a missing, malformed or stale cookie is forwarded as
+  no cookie at all and the backend's own `401`/`403` is preserved.
 * **Origin forwarding (CP6b-R2).** The browser's `Origin` is forwarded
-  unchanged on exactly four routes — `POST /api/v1/employees`,
-  `PATCH /api/v1/employees/{id}`, `POST /api/v1/employees/{id}/deactivate`,
+  unchanged on exactly six rules — `POST /api/v1/auth/login`,
+  `POST /api/v1/auth/logout`, `POST /api/v1/employees`,
+  `PATCH /api/v1/employees/{id}`, `POST /api/v1/employees/{id}/deactivate` and
   `POST /api/v1/attendance/{id}/checkout` — so the backend's trusted-origin
   guard (the CSRF check) can require exactly one trusted origin end-to-end.
   It is never synthesised: an absent `Origin` stays absent and the backend
-  fails closed. Safe reads, `/me`, the public health route and arbitrary
-  routes never receive it, and the allowlist match happens before any header
-  is attached, so a non-approved path cannot get it.
+  fails closed with `403 ORIGIN_NOT_ALLOWED`. Safe reads, `/me`, the public
+  health route and arbitrary routes never receive it, and the allowlist match
+  happens before any header is attached, so a non-approved path cannot get it.
 * **No CORS headers** are added and no data is cached (`cache-control: no-store`).
+
+## Authentication and authorization
+
+### Sign-in flow
+
+```text
+1. An unauthenticated visitor opens any dashboard route.
+2. RequireAuth asks GET /api/v1/auth/me through the BFF.
+3. 401  → redirect once to /login?next=<validated dashboard path>.
+   network/5xx → "session could not be verified" screen with a retry (no redirect).
+4. The form POSTs {username, password} to /api/v1/auth/login (BFF).
+   The backend answers 200 with identity only; the browser applies the
+   va_session cookie from Set-Cookie (the app never sees the token).
+5. AuthProvider re-reads /me, then renders the requested route.
+6. Sign out POSTs /api/v1/auth/logout (204), the cookie is cleared, and the
+   provider returns to `unauthenticated`.
+```
+
+### Session state (`AuthProvider`)
+
+| State | Meaning | UI |
+|---|---|---|
+| `loading` | `/me` in flight (or being re-read after sign-in) | status screen, protected content never rendered |
+| `authenticated` | `/me` returned the four identity fields | the dashboard shell |
+| `unauthenticated` | `/me` answered `401`, or sign-out succeeded | redirect to `/login?next=…` |
+| `error` | `/me` could not be verified (network, `503`, malformed body) | retry screen — a network failure is never treated as "signed out" |
+
+Duplicate `/me` requests are suppressed by an in-flight guard (which also covers
+React StrictMode's double effect). The expiry notice appears only when this tab
+already held a session: a `401` on a cold load cannot distinguish "never signed
+in" from "session since expired", and the backend deliberately answers both
+identically.
+
+### Response handling
+
+* **`401 AUTHENTICATION_REQUIRED`** — the session was rejected. A protected data
+  request publishes a one-way notice (`session-events`), the provider transitions
+  to `unauthenticated`, and `RequireAuth` redirects once to
+  `/login?next=<current path>`. Login and `/me` are excluded from that wiring
+  because their own provider owns the outcome. A `401` is never inferred from a
+  network failure.
+* **`403 PERMISSION_DENIED`** — the session is valid but the role lacks the
+  permission. The UI shows an access-denied state with the sanitized message and
+  does not offer a retry (retrying cannot change a role). `403 ORIGIN_NOT_ALLOWED`
+  from the backend is reported as a configuration problem, not a credentials
+  problem: the dashboard's origin is missing from `ATTENDANCE_TRUSTED_ORIGINS`.
+* **Anything else** — sanitized proxy codes (`502 BACKEND_UNAVAILABLE`,
+  `504 BACKEND_TIMEOUT`, `413 PROXY_REQUEST_INVALID`, …) surface unchanged, with
+  no upstream URL, stack trace or payload.
+
+### Role-aware navigation
+
+`NAV_ITEMS` (`src/lib/navigation.ts`) carries the permission each area's data
+requires, and `visibleNavItems(role)` filters it with the presentation mirror in
+`src/lib/authz/permissions.ts`:
+
+| Area | Permission required |
+|---|---|
+| `/overview` | `attendance:read` |
+| `/employees` | `employees:read` |
+| `/attendance` | `attendance:read` |
+| `/system-status` | none — any signed-in role |
+
+`RequirePermission` keeps a restricted page from rendering a shell full of
+refused requests. The mirror grants exactly the backend matrix: **Admin** all
+eight permissions; **HR Manager** `employees:read`, `employees:create`,
+`employees:update`, `attendance:read`, `attendance:checkout`; **Operator**
+`employees:read`, `attendance:read`, `attendance:checkout`; **Auditor**
+`employees:read`, `attendance:read`, `audit:read`. An unresolved or unknown role
+sees only the entries that need no permission.
+
+### Security properties and their limits
+
+* **The token is never in JavaScript.** It exists only in the backend's
+  `HttpOnly` cookie (`Path=/api/v1`, `SameSite=Lax`, no `Domain`); nothing is
+  written to `localStorage`, `sessionStorage`, IndexedDB or a readable cookie,
+  and no token appears in a response body.
+* **The BFF is an allowlist, not an open proxy.** See "BFF allowlist" above.
+* **Redirects cannot leave the dashboard.** `safeReturnPath` accepts only a
+  path rooted at `/` belonging to `NAV_ITEMS`, refuses `//host`, `\\`, `.`/`..`,
+  control characters and `/login` itself, and preserves only the query string.
+* **The client guard is not the security boundary.** It is client-side because
+  the cookie's `Path=/api/v1` means a Next.js middleware or server component
+  cannot see the session at all; widening the cookie path to enable a server
+  guard was rejected. Every protected request is authorized by the FastAPI
+  backend, which remains the single authority; a wrong entry in the permission
+  mirror can only change what the UI offers.
+* **Not validated end-to-end.** No authenticated dashboard flow has been
+  exercised against a serving backend (P8.3 could not complete PostgreSQL-backed
+  serving validation), and non-Admin roles have not been exercised at runtime
+  (Phase 6 finding F6).
 
 ## Overview metric definitions
 
@@ -318,9 +456,12 @@ the only health check the dashboard performs.
 frontend/src/
 ├── app/
 │   ├── (dashboard)/{layout.tsx, overview/, employees/, attendance/, system-status/}
-│   ├── api/backend/[...path]/route.ts        # proxy
+│   ├── login/page.tsx                        # sign-in route (outside the shell)
+│   ├── api/v1/backend/[...path]/route.ts     # dashboard BFF proxy
+│   ├── api/v1/auth/[action]/route.ts         # auth BFF boundary
 │   ├── layout.tsx, page.tsx, loading.tsx, error.tsx, not-found.tsx, globals.css
 ├── components/
+│   ├── auth/{RequireAuth,RequirePermission,LoginForm,UserMenu,AuthScreens} + CSS Modules
 │   ├── attendance/{AttendanceView,AttendanceTable,AttendanceFilters,AttendancePagination,AttendanceCheckout} + CSS Modules
 │   ├── system-status/SystemStatusView + CSS Module
 │   ├── dashboard/{OverviewDashboard,MetricCard} + CSS Modules
@@ -329,11 +470,13 @@ frontend/src/
 │   └── ui/{Button,ThemeToggle}
 ├── hooks/useTheme.ts
 ├── lib/
-│   ├── api/{types,errors,client,employees,attendance,health,data-source}.ts
+│   ├── api/{types,errors,client,auth,employees,attendance,health,data-source}.ts
 │   ├── attendance/{journal,filters,pagination,format,summary,errors}.ts
+│   ├── auth/{AuthProvider,useAuthorization,paths,messages,session-events}
+│   ├── authz/permissions.ts
 │   ├── dashboard/overview.ts
 │   ├── fixtures/overview-fixtures.ts
-│   ├── server/proxy.ts
+│   ├── server/{proxy,handler}.ts
 │   └── navigation.ts, theme.ts, themeStore.ts
 └── tests/
 ```
@@ -397,11 +540,27 @@ state library.
 npm run test
 ```
 
-**439 tests in 29 suites** (P4.4: 184; P4.5: 249; P4.6.4: 398).
+### Test evidence (P8.2 checkpoint, 2026-12-02)
+
+| Scope | Result |
+|---|---|
+| Backend (`tests/`) | 2,574 executions — **2,569 passed, 5 skipped, 0 failures, 0 errors** |
+| Frontend Vitest (this app) | **111 passed** — the four files executed by that checkpoint: `tests/proxy.test.ts`, `tests/auth-bff.test.ts`, `tests/auth-security.test.tsx`, `tests/authz-errors.test.tsx` |
+
+These are the accepted **P8.2 Security and Reliability Acceptance** checkpoint
+results (`docs/P8_2_SECURITY_AND_RELIABILITY_ACCEPTANCE_REPORT.md` §4/§7). They
+are execution counts for that checkpoint's selected scope — **not** the current
+complete test-suite size, and not a measurement taken at the time of this
+document. The suite files listed below are the inventory; the number of tests
+they contain today has not been re-measured in an accepted report.
+
+Lint, typecheck and production build are outside the P8.2 checkpoint; the last
+recorded run of all three as exit 0 is in
+`docs/P5_9_PHASE5_FINAL_ACCEPTANCE.md` §10.
 
 | Suite | Covers |
 |---|---|
-| `proxy.test.ts` | all eight pairs forwarded, unknown path/method refused, traversal and padded ids refused, query policy, body policy, status/envelope preservation, no redirect, 502/504 sanitized, config validation, no origin leak |
+| `proxy.test.ts` | the 11 allowlist rules forwarded (including the three auth routes), unknown path/method refused, traversal and padded ids refused, query policy, body policy, session/Origin/Set-Cookie forwarding, status/envelope preservation, no redirect, 502/504 sanitized, config validation, no origin leak |
 | `api-client.test.ts` | same-origin URLs, methods, envelope mapping (404/409/422/503), malformed JSON, wrong shape, network vs abort |
 | `fixtures.test.ts` | off by default, dev+opt-in only, impossible in production, label, contract-shaped data, determinism, no silent fallback |
 | `overview-metrics.test.ts` | multi-page totals, cursor loops, page failure, UTC boundaries, folding, ties, duplicates, undated/unclassified, integrity flag |
@@ -424,15 +583,19 @@ npm run test
 | `routes.test.tsx` | root redirect and the functional Overview, Employees, Attendance and System Status routes |
 | theme / tokens / navigation / shell suites | unchanged from P4.2–P4.3 |
 
-Measured on 2026-11-12 (Node v24.21.0, npm 11.19.0):
+Recorded on 2026-11-12 (Node v24.21.0, npm 11.19.0) — **before** the Phase 5
+authentication routes existed, so it describes that checkpoint only:
 
 | Check | Result |
 |---|---|
 | `npm ls --depth=0` | exit 0 — 15 packages, unchanged |
 | `npm run lint` | exit 0, 0 problems |
 | `npm run typecheck` | exit 0 |
-| `npm run test` | exit 0 — **457 passed / 457**, 31 suites, ~71 s |
-| `npm run build` | exit 0 — static `/`, `/_not-found`, `/employees`; dynamic `/attendance`, `/overview`, `/system-status` and `/api/v1/backend/[...path]` |
+| `npm run build` | exit 0 at that checkpoint (route list superseded by later phases) |
+
+No dependency, lint or build measurement from a later checkpoint is restated
+here; see `docs/P5_9_PHASE5_FINAL_ACCEPTANCE.md` §10 for the most recent recorded
+run of those checks.
 
 ## Known limitations
 
@@ -471,10 +634,34 @@ Measured on 2026-11-12 (Node v24.21.0, npm 11.19.0):
 * No production deployment has been performed or validated, and no production
   environment variable (`BACKEND_BASE_URL`) has been exercised outside local
   configuration.
-* No authentication or RBAC (Phase 5); the backend stays loopback-only.
+* **No authenticated end-to-end flow has been validated.** Every session,
+  permission and sign-out check uses mocked responses; the backend was not
+  serving in the P8.3 checkpoint, so a real login → dashboard → check-out →
+  logout sequence remains **UNTESTED**.
+* **Non-Admin roles are unexercised at runtime.** The permission matrix and the
+  navigation filter are unit-tested, but HR Manager, Operator and Auditor have
+  never signed in against a running deployment (Phase 6 finding F6, still OPEN).
+* **The client guard is UX, not a security boundary.** It exists because the
+  session cookie is scoped to `Path=/api/v1` and is therefore invisible to a
+  Next.js middleware or server component; authorization remains entirely the
+  backend's decision.
+* **Deployment CORS, TLS and reverse-proxy behaviour are unvalidated.** The
+  backend emits no CORS headers and stays loopback-only outside the container
+  path; nothing here has been exercised behind a real proxy or over TLS.
+* **Login throttling is process-local** in the backend (after 5 failed attempts
+  for one username inside a 15-minute window, further attempts are refused), so
+  it does not coordinate across multiple API processes.
+* **User administration is not proxied.** There is no dashboard screen for
+  `/api/v1/users`, and the BFF allowlist does not reach those routes.
+* **The expiry notice needs a prior session.** A first visit to `/login` after a
+  cookie expired in another tab reads neutrally, because the backend answers the
+  same `401` for "never signed in" and "session ended".
 
 ## Safety
 
 No credential, DSN, token or secret is present in this app, and no secret is ever
-sent to the browser. No camera, photograph, embedding or biometric data is
-accessed.
+sent to the browser. The session token is never read, stored or logged by this
+app: it lives only in the backend's `HttpOnly` cookie. `BACKEND_BASE_URL` and
+`DASHBOARD_DATA_MODE` are the only variables this app reads, and neither is
+exposed with a `NEXT_PUBLIC_` prefix. No camera, photograph, embedding or
+biometric data is accessed.

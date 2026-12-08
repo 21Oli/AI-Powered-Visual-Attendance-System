@@ -3,22 +3,81 @@
 What is actually completed, in progress, blocked, or not started.
 Updated after every verified step — never ahead of implementation.
 
-## Current project milestone status (reconciled 2026-11-27)
+## Current project milestone status (reconciled 2026-12-07)
 
-**CURRENT POSITION: POST-PHASE-6 — PRE-PHASE-7**
+**CURRENT POSITION: PHASE 7 IN PROGRESS; PHASE 8 VALIDATION ACCEPTED THROUGH P8.3
+— P8.4 DOCUMENTATION ACCEPTED THROUGH P8.4.7; P8.4.8 AUDIT EXECUTED, PENDING OWNER ACCEPTANCE; P8.5 NOT STARTED**
 
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Computer Vision Core (Steps 01–15) | Complete — Steps 14/15 carried known limitations (empirical CV evaluation BLOCKED on consented labelled data) |
 | 2 | Attendance / business rules | Complete (previously recorded; unchanged by this reconciliation) |
-| 3 | PostgreSQL + FastAPI | Complete — eight endpoints (Step 40) |
+| 3 | PostgreSQL + FastAPI | Complete — **eight endpoints at the Phase 3 checkpoint** (Step 40). That count describes Phase 3 only and was superseded by the current surface: Phase 5 added three authentication and four user-administration routes, so the shipped API is **15 routes** (`README.md` §Route inventory, `docs/API_REFERENCE.md`). The Phase 3 implementation and test results are unchanged |
 | 4 | Web dashboard | Complete — Phase 4 acceptance recorded at Step 50 (P4.9) |
 | 5 | Security / RBAC / audit | Complete — owner-accepted 2026-11-20 with disclosed limitations; real-PostgreSQL Tier-2 concurrency **BLOCKED** |
 | 6 | Docker / deployment | **COMPLETE — ACCEPTED WITH FINDINGS (2026-11-27)** |
 | 7 | Advanced Liveness + Optimization | **IN PROGRESS — P7.1/P7.2/P7.3 accepted with findings; P7.3-R1 audit remediation complete; P7.2a calibration design complete; P7.4.1 plan, P7.4.2 synthetic validation, P7.4.3 in-loop evidence, P7.4.4 findings gate and P7.4.5 bounded remediation complete (liveness still uncalibrated and disabled by default); calibration, real-world validation, enablement and optimization not started** |
+| 8 | Validation and release preparation (P8.1–P8.5) | **IN PROGRESS** — P8.1 integration validation, P8.2 security/reliability acceptance and P8.3 clean deployment/recovery **ACCEPTED — PASS WITH FINDINGS (2026-12-02)**; P8.4 documentation: P8.4.1–P8.4.7 **ACCEPTED — PASS WITH FINDINGS (2026-12-07)**; P8.4.8 final documentation consistency audit **EXECUTION COMPLETE — PENDING OWNER ACCEPTANCE (2026-12-07)**; **P8.5 NOT STARTED**. The newest status block in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md` remains authoritative over this table |
 
 Phase 6 acceptance covers deployment scope only. The application is **not complete
-and not production-ready**.
+and not production-ready**. Phase 8 is validation and release preparation, not a
+feature phase, and its acceptance does not close findings.
+
+### Phase 8 checkpoint status (2026-12-07)
+
+Status is recorded from [docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md);
+acceptance does not repair or close a finding.
+
+| Checkpoint | Scope | Status |
+| --- | --- | --- |
+| P8.1 | Full-system integration validation | **ACCEPTED — PASS WITH FINDINGS (2026-12-02)** — 948 backend integration executions (945 passed, 3 skipped), 641 frontend tests across 42 files and 5 executable workflow harness runs, 0 failures. Report: `docs/P8_1_FULL_SYSTEM_INTEGRATION_VALIDATION_REPORT.md` |
+| P8.2 | Security and reliability acceptance | **ACCEPTED — PASS WITH FINDINGS (2026-12-02)** — 2,574 backend executions (2,569 passed, 5 skipped, 0 failed, 0 errors); 111 frontend BFF tests passed; in-process CORS probe passed. Report: `docs/P8_2_SECURITY_AND_RELIABILITY_ACCEPTANCE_REPORT.md` |
+| P8.3 | Clean deployment and recovery validation | **ACCEPTED — PASS WITH FINDINGS (2026-12-02)** — 70 assertions (17 config + 25 synthetic + 16 recovery + 11 startup + 1 dotenv), 0 failures; full serving startup **NOT TESTED**. Report: `docs/P8_3_CLEAN_DEPLOYMENT_AND_RECOVERY_REPORT.md` |
+| P8.4.1 | Documentation inventory and audit | **ACCEPTED — PASS WITH FINDINGS (2026-12-07)** — 18 findings DOC-01–DOC-18 (1 Critical, 3 High, 9 Medium, 4 Low, 1 Informational), 0 repaired, 0 closed. Report: `docs/P8_4_1_DOCUMENTATION_AUDIT_REPORT.md` |
+| P8.4.2 | Security-critical documentation corrections | **ACCEPTED — PASS WITH FINDINGS (2026-12-07)** — `README.md` and `frontend/README.md` corrected; no application-code, test or configuration change |
+| P8.4.3 | Project status documentation re-baseline | **ACCEPTED — PASS WITH FINDINGS (2026-12-07)** — `README.md`, `DEVELOPMENT_STATUS.md` and `CHANGELOG.md` re-baselined against the ledger |
+| P8.4.4 | Operations runbook | **ACCEPTED — PASS WITH FINDINGS (2026-12-07)** — `docs/OPERATIONS_RUNBOOK.md`; F-P83-01 and F-P83-02 documented as open, no database backup/restore tooling claimed |
+| P8.4.5 | Configuration reference and known limitations | **ACCEPTED — PASS WITH FINDINGS (2026-12-07)** — `docs/CONFIGURATION_AND_LIMITATIONS.md`; findings register and the CSRF limitation retained unchanged |
+| P8.4.6 | API reference and documentation index | **ACCEPTED — PASS WITH FINDINGS (2026-12-07)** — `docs/API_REFERENCE.md` and `docs/README.md`; 15-route contract and an A–F index |
+| P8.4.7 | Troubleshooting guide and contributor guidance | **ACCEPTED — PASS WITH FINDINGS (2026-12-07)** — `docs/TROUBLESHOOTING.md` and `CONTRIBUTING.md` |
+| P8.4.8 | Final documentation consistency and release readiness audit | **EXECUTION COMPLETE — PENDING OWNER ACCEPTANCE (2026-12-07)** — `docs/P8_4_8_FINAL_DOCUMENTATION_CONSISTENCY_AUDIT_REPORT.md`; 8 new findings, 0 existing findings closed; not accepted |
+| P8.5 | Final close-out | **NOT STARTED** |
+
+### Open findings at this checkpoint
+
+- **F-P83-01** — Medium, **OPEN**: fresh-install audit archive directory creation
+  failure; recorded in P8.3 §E and carried forward unchanged.
+- **F-P83-02** — Low, **OPEN**: full backend serving startup and the related
+  PostgreSQL-backed checks were not tested because no disposable PostgreSQL
+  environment was available.
+- **F-P82-03** — Informational, **OPEN**: transitive OpenCV (`cv2`) import during
+  API import.
+- **F-P82-01** — Low, procedural: first C1 invocation used the global interpreter;
+  corrected, closed. **F-P82-02** — Low, evidence methodology: `vitest list`
+  reported 76 while execution ran 111; the execution result is authoritative.
+- Phase 6 **F1–F7** remain exactly as recorded above; Phase 8 does not resolve them.
+- Documentation findings **DOC-01–DOC-18** remain **OPEN** as recorded in
+  `docs/P8_4_1_DOCUMENTATION_AUDIT_REPORT.md`. P8.4.2 corrected the
+  security-critical statements; it did not close any of them.
+
+### Known limitations (unchanged by Phase 8)
+
+- Liveness calibration is **INCONCLUSIVE**; the liveness stage remains disabled by
+  default and has no real-face validation.
+- End-to-end latency and p99 performance remain **INCONCLUSIVE / NOT MEASURED**.
+- Deployment-level CORS, TLS and reverse-proxy behaviour are **untested**; the P8.2
+  CORS probe is in-process only.
+- Full backend serving startup and authenticated end-to-end dashboard flows are
+  **not validated** against a disposable PostgreSQL environment (F-P83-02).
+- Audit retention and offsite anchoring remain operator responsibilities; no
+  offsite copy is automated or verified.
+- No distributed or network-filesystem guarantees: the journal, audit store and
+  process lock assume one local process and a local filesystem.
+- No claim of cross-process exactly-once append or duplicate event-ID
+  deduplication.
+- Corrupt journal/audit recovery is limited: a corrupt record fails the whole read
+  closed rather than being skipped, and recovery is manual and documented.
+- POSIX lock behaviour remains unverified on this Windows development host.
 
 ### Phase 6 acceptance summary (2026-11-27)
 
@@ -112,14 +171,19 @@ drills, attendance lifecycle verification, biometric accuracy evaluation, non-Ad
 role verification, load/performance measurement, and the Phase 5 real-PostgreSQL
 Tier-2 concurrency verification (still **BLOCKED**).
 
-### Phase 7 starting position
+### Phase 7 starting position (recorded 2026-11-27; superseded by the Phase 7
+entries below)
 
 **Phase 7 — Advanced Liveness + Optimization**
 
-**Status: UNLOCKED — PLANNING ONLY — NOT STARTED**
+**Status at the time of this record: UNLOCKED — PLANNING ONLY — NOT STARTED.**
+**Current Phase 7 status: IN PROGRESS** — see the P7.1–P7.4.5 entries below
+(liveness uncalibrated and disabled by default; calibration, real-world
+validation, enablement and optimization not started).
 
-No Phase 7 implementation, tests, source changes or optimization work has been
-performed or authorized. The pre-Phase-7 planning checkpoint (architecture review
+At the time of this record no Phase 7 implementation, tests, source changes or
+optimization work had been performed or authorized. The pre-Phase-7 planning
+checkpoint (architecture review
 and implementation planning) is **complete** and recorded in
 [docs/PHASE7_ADVANCED_LIVENESS_OPTIMIZATION_PLAN.md](docs/PHASE7_ADVANCED_LIVENESS_OPTIMIZATION_PLAN.md):
 verified pipeline map, absence of any liveness capability, liveness approach

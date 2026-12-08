@@ -4,6 +4,84 @@ All notable changes to the AI-Powered Visual Attendance System.
 Contains **actual implemented changes only** — future work is not listed
 as done. Format based on Keep a Changelog.
 
+## [Unreleased] — Phase 8, P8.4.4–P8.4.8: documentation set completion and final consistency audit
+
+### Added
+
+* `docs/OPERATIONS_RUNBOOK.md` — **P8.4.4 Operations Runbook**: prerequisites, start/stop, migration handling, audit rotation and verification, backup and restore, failure response and operational checklists for a single-host deployment. Documentation only.
+* `docs/CONFIGURATION_AND_LIMITATIONS.md` — **P8.4.5 Configuration Reference and Known Limitations**: every environment variable with its source-verified default, validation and failure behaviour; the fixed session/cookie constants; trusted-origin rules; the retained CSRF limitation; and the findings register.
+* `docs/API_REFERENCE.md` and `docs/README.md` — **P8.4.6 API Reference and Documentation Index**: the backend HTTP contract as implemented (15 routes, authentication, the four-role permission matrix, payloads, the error envelope, Origin rules, audit behaviour, limitations) and an A–F documentation index with Current / Evidence / Historical / Authoritative labels.
+* `docs/TROUBLESHOOTING.md` and `CONTRIBUTING.md` — **P8.4.7 Troubleshooting Guide and Contributor Guidance**: symptom-first diagnosis from startup through audit and recovery, and contributor setup, verification conventions and Git workflow for Bash, PowerShell and cmd.
+* `docs/P8_4_8_FINAL_DOCUMENTATION_CONSISTENCY_AUDIT_REPORT.md` — **P8.4.8 final documentation consistency and release readiness audit**: 8 new findings (2 Medium, 4 Low, 2 Informational), every existing finding preserved as OPEN, and documentation readiness kept separate from software and deployment readiness.
+
+### Changed
+
+* P8.4.8 correction pass (documentation only): Phase 8 status re-baselined in `README.md` and `DEVELOPMENT_STATUS.md` to P8.4.1–P8.4.7 accepted, P8.4.8 pending owner acceptance and P8.5 not started; the Phase 3 "eight endpoints" row clarified as the Phase 3 checkpoint superseded by the current 15-route surface; `CONTRIBUTING.md` and `docs/TROUBLESHOOTING.md` added to the root README's documentation navigation; the broken `DEVELOPMENT_STATUS.md` link in the P8.4.1 audit report repaired; the runbook's forward reference to the configuration reference replaced with a link and cross-references added to §4 and §14; `CHANGELOG.md` and the P8.4.8 report added to the documentation index, with `ARCHITECTURE.md` and `DB_DESIGN.md` relabelled as foundational, incomplete reference material (DOC-12 and DOC-17 remain open).
+
+### Notes
+
+* P8.4.4, P8.4.5, P8.4.6 and P8.4.7 are **ACCEPTED — PASS WITH FINDINGS (2026-12-07)**, recorded in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`.
+* **P8.4.8 is EXECUTION COMPLETE — PENDING OWNER ACCEPTANCE (2026-12-07); it is not accepted. P8.5 is NOT STARTED.**
+* Documentation only: no application code, test, dependency, configuration, migration or database change, and no Git operation. No finding was closed, downgraded or reinterpreted — a documentation correction, including the link repair and the status corrections above, does not repair any underlying issue.
+
+## [Unreleased] — Phase 8, P8.4: documentation and release preparation (in progress)
+
+### Added
+
+* `docs/P8_4_1_DOCUMENTATION_AUDIT_REPORT.md` — P8.4.1 documentation inventory and audit across the repository: 18 findings (DOC-01–DOC-18: 1 Critical, 3 High, 9 Medium, 4 Low, 1 Informational), none repaired and none closed by the audit.
+* P8.4.2 security-critical documentation corrections in `README.md` and `frontend/README.md`: corrected API authentication and 15-route inventory, session-cookie attributes, RBAC permission matrix, frontend BFF allowlist (11 rules, 6 of which forward `Origin`) and checkpoint-scoped test counts.
+* P8.4.3 status re-baseline in `README.md`, `DEVELOPMENT_STATUS.md` and `CHANGELOG.md`: Phase 8 checkpoint status, open findings (F-P83-01, F-P83-02, F-P82-03), known limitations, and the obsolete "environment-coupled test failure" claim replaced with checkpoint-scoped P8.2 evidence (2,574 backend executions / 111 frontend tests).
+
+### Changed
+
+* The README's CSRF statement now separates the four user-administration routes: the three state-changing routes (`POST /users`, `PATCH /users/{user_id}/role`, `POST /users/{user_id}/deactivate`) do not apply the explicit trusted-Origin guard and `SameSite=Lax` is not comprehensive CSRF protection, while read-only `GET /users` is not a state-changing operation.
+
+### Notes
+
+* P8.4.1 and P8.4.2 are **ACCEPTED — PASS WITH FINDINGS (2026-12-07)**, recorded in `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`.
+* Documentation only: no application code, test, dependency or configuration change, and no Git operation.
+* **P8.4.3 EXECUTION COMPLETE — PENDING OWNER ACCEPTANCE (2026-12-07); P8.4.4–P8.4.8 NOT STARTED; P8.5 NOT STARTED.**
+
+## [Unreleased] — Phase 8, P8.3: clean deployment and recovery validation
+
+### Added
+
+* `docs/P8_3_CLEAN_DEPLOYMENT_AND_RECOVERY_REPORT.md` — disposable `git archive` snapshot (472 files), isolated Python and `npm ci` environments, 17 configuration cases, 25 synthetic persistence checks, backup/restore and 16 recovery checks, 11 local startup/shutdown checks and 1 dotenv-isolation check.
+
+### Notes
+
+* Execution: **70 assertions, 0 failures**. Full backend serving startup (uvicorn, health endpoint, protected 401, controlled shutdown) is **NOT TESTED** — no disposable PostgreSQL environment (F-P83-02).
+* **F-P83-01** (Medium: fresh-install audit archive directory creation failure) and **F-P83-02** (Low) remain **OPEN**.
+* **ACCEPTED — PASS WITH FINDINGS (2026-12-02)**.
+* Validation only: no source, test, configuration or dependency change, and no deployment or recovery operation was performed on real data.
+
+## [Unreleased] — Phase 8, P8.2: security and reliability acceptance
+
+### Added
+
+* `docs/P8_2_SECURITY_AND_RELIABILITY_ACCEPTANCE_REPORT.md` — owner-approved security and reliability validation against baseline commit `e7ffd1a7bb31cb41fb47b8950691e03991b61f47`: session/cookie policy, authentication and RBAC enforcement, audit fail-closed paths, login throttling, origin/CSRF rules, secret handling and a CORS probe.
+
+### Notes
+
+* Backend: **2,574 executions — 2,569 passed, 5 skipped, 0 failed, 0 errors** (ten synchronous chunks). Frontend: **111 tests passed** (4 files, local Vitest 5.1.0).
+* CORS probe: **passed, in-process only** — no `access-control-*` header on the probed responses; deployment-level CORS remains untested.
+* **F-P82-01** (Low, procedural: global interpreter on the first C1 run) corrected and closed; **F-P82-02** (Low, methodology: `vitest list` reported 76, execution ran 111 — execution authoritative); **F-P82-03** (Informational: transitive OpenCV import) remains **OPEN**.
+* **ACCEPTED — PASS WITH FINDINGS (2026-12-02)**.
+* These counts are P8.2 evidence for a defined scope; they are not the current size of either suite.
+
+## [Unreleased] — Phase 8, P8.1: full-system integration validation
+
+### Added
+
+* `docs/P8_1_FULL_SYSTEM_INTEGRATION_VALIDATION_REPORT.md` — boundary mapping and integration validation across the vision pipeline, attendance/journal, API, authentication/RBAC, audit and frontend BFF.
+
+### Notes
+
+* **948 backend integration test executions** (945 passed, 3 skipped, 0 failures) over 937 unique test IDs, **641 frontend tests across 42 files**, and 5 executable workflow harness runs — all passed.
+* No integration defect was found in any boundary that could be executed safely; every exercised failure path stayed fail-closed.
+* **ACCEPTED — PASS WITH FINDINGS (2026-12-02)**.
+* Validation only: no source, test or configuration change.
+
 ## [Unreleased] — Phase 5, P5.6: user administration and first-Admin provisioning
 
 ### Added

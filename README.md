@@ -18,15 +18,36 @@ disabled by default, and unverified on real faces**: calibration readiness,
 controlled real-world validation and production readiness are **NOT MET**, and
 **no optimization exists**.
 
-Phase 6 acceptance covers deployment scope only; the application is **not fully
-complete or production-ready**. Still outstanding: attendance check-in/checkout
-lifecycle **untested** (no check-in route), biometric recognition **unverified**
-(embedding and model storage empty), non-Admin runtime RBAC **untested**, two
-residual sessions, logout replay not verified, and one known environment-coupled
-test failure (see [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for the current
-full-suite count and the failure's disposition). See
-[DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) and
-[docs/PHASE6_DOCKER_DEPLOYMENT.md](docs/PHASE6_DOCKER_DEPLOYMENT.md) §17.
+**Phase 8 (validation and release preparation) is IN PROGRESS.** P8.1
+(full-system integration validation), P8.2 (security and reliability acceptance)
+and P8.3 (clean deployment and recovery validation) are **ACCEPTED — PASS WITH
+FINDINGS (2026-12-02)**. P8.4 (documentation and release preparation):
+P8.4.1 (documentation inventory and audit), P8.4.2 (security-critical
+documentation corrections), P8.4.3 (project status documentation re-baseline),
+P8.4.4 (operations runbook), P8.4.5 (configuration reference and known
+limitations), P8.4.6 (API reference and documentation index) and P8.4.7
+(troubleshooting guide and contributor guidance) are **ACCEPTED — PASS WITH
+FINDINGS (2026-12-07)**. P8.4.8 (final documentation consistency and release
+readiness audit) is **EXECUTION COMPLETE — PENDING OWNER ACCEPTANCE**, and
+**P8.5 final close-out is NOT STARTED**. The newest status block in
+[docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md)
+remains the authoritative record of which checkpoints are accepted; this
+paragraph is checkpoint-dated and does not override it.
+
+Phase 6 acceptance covers deployment scope only, and Phase 8 validation is
+checkpoint-scoped: the application is **not fully complete or production-ready**.
+Still outstanding: attendance check-in/checkout lifecycle **untested** (no
+check-in route), biometric recognition **unverified** (embedding and model
+storage empty), non-Admin runtime RBAC **untested**, two residual sessions from
+earlier checkpoints, logout replay not verified, liveness calibration
+**INCONCLUSIVE** (stage disabled by default), end-to-end latency and p99
+**INCONCLUSIVE**, and deployment-level CORS/TLS/reverse-proxy behaviour
+**untested**. Test evidence is checkpoint-scoped, not a current suite total: the
+P8.2 run (2026-12-02) executed **2,574 backend tests — 2,569 passed, 5 skipped,
+0 failed, 0 errors** — plus **111 frontend BFF tests, all passing**, across four
+files. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md),
+[docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md)
+and [docs/PHASE6_DOCKER_DEPLOYMENT.md](docs/PHASE6_DOCKER_DEPLOYMENT.md) §17.
 
 **Phase 1 record.** Phase 1 (Computer Vision Core) — Steps 10 (face
 recognition), 11 (temporal / multi-frame verification), 12
@@ -95,13 +116,17 @@ cp .env.example .env
 python -m pytest tests/ -v                      # Linux/macOS
 ```
 
-## Phase 3 development API (loopback-only)
+## HTTP API (`/api/v1`, loopback by default)
 
-A minimal FastAPI backend for the Phase 3 work is under construction.
-Step 40 implements **all eight approved endpoints**:
+The FastAPI backend serves **15 routes** under `/api/v1`: the eight Phase 3
+business endpoints, the three Phase 5 authentication endpoints and the four
+Admin-only user-administration endpoints. Authentication, sessions, the role
+matrix and the complete route inventory are documented in the subsections
+"Route inventory", "Authentication and sessions" and "Roles and permissions"
+below.
 
-- `src/api.py` serves the approved eight-endpoint inventory under
-  `/api/v1`, and every route now has behaviour:
+- `src/api.py` serves the eight business endpoints under `/api/v1`, and
+  every route has behaviour:
   `GET /health` (liveness), `POST/GET /employees`,
   `GET/PATCH /employees/{employee_id}`,
   `POST /employees/{employee_id}/deactivate`, `GET /attendance` and
@@ -174,14 +199,29 @@ python tools/run_api.py --print-bind # print the validated bind, then exit
   `CHECKOUT_REJECTED`, `ATTENDANCE_UNAVAILABLE`,
   `PERSISTENCE_UNCONFIRMED`, `PERSISTENCE_REJECTED`, plus the distinct
   `CONFIG_INVALID` / `DATABASE_UNAVAILABLE` / `DATABASE_CONFIG_INVALID`
-  handlers) deliberately separate from human messages. Raw exceptions, tracebacks, DSNs/credentials, and internal
+  handlers) deliberately separate from human messages. The authentication,
+  authorization and user-administration surfaces add their own codes to the
+  same envelope: `AUTHENTICATION_REQUIRED` (401), `PERMISSION_DENIED` (403),
+  `ORIGIN_NOT_ALLOWED` (403), `LOGIN_RATE_LIMITED` (429),
+  `AUDIT_UNAVAILABLE` / `AUDIT_RESULT_UNCERTAIN` (503),
+  `VALIDATION_FAILED` / `INVALID_LIMIT` (400), `INVALID_ROLE`,
+  `USER_ALREADY_EXISTS`, `USER_NOT_FOUND`, `LAST_ADMIN_PROTECTED`,
+  `SELF_ROLE_CHANGE`, `SELF_DEACTIVATION`, `ADMIN_ALREADY_EXISTS`,
+  `PASSWORD_TOO_SHORT`, `FORBIDDEN` (403) and `SESSION_REVOCATION_FAILED`
+  (503). Raw exceptions, tracebacks, DSNs/credentials, and internal
   filesystem paths never appear in responses.
-- **Security limitations (by design, in this step):** loopback-only
-  binding is a development safety measure, **not** a production
-  boundary; there is no authentication, no CORS middleware, and no
+- **Security posture.** The API **is authenticated** (Phase 5). Every
+  route except `GET /health`, `POST /auth/login` and `POST /auth/logout`
+  requires the `va_session` session cookie, and every business route
+  additionally requires a permission (see "Roles and permissions").
+  Loopback-only binding remains a development safety measure and **not**
+  a production boundary. There is still **no CORS middleware** — no
+  `Access-Control-*` response header is emitted and only same-origin
+  browser clients (the dashboard BFF) can use the API — and there is no
   documentation UI (`/docs`, `/redoc`, `/openapi.json` are disabled).
-  Any network exposure would require an approved auth/RBAC design in a
-  later phase.
+  Deployment CORS, TLS and reverse-proxy behaviour have **not** been
+  validated, and no production deployment of this API has been performed
+  or verified.
 - **Read-only startup verification (G2, Step 38):** after the process
   guard is acquired and before Uvicorn is imported, `run_server()` opens
   **one** connection to `ATTENDANCE_DATABASE_URL`, takes the migration
@@ -193,9 +233,138 @@ python tools/run_api.py --print-bind # print the validated bind, then exit
   applied, and a missing ledger is refused rather than created. A mismatch
   refuses startup with a stable diagnostic code and exit `4`.
 - Importing the API and `create_app()` remain database-side-effect-free
-  (test-enforced). The API still does not change the schema, run a
-  migration, touch the attendance journal, open a camera, or store
-  biometric data.
+  (test-enforced): startup changes no schema, runs no migration, writes
+  no attendance event, opens no camera and stores no biometric data. The
+  only attendance-journal write the API can perform is the explicit,
+  audited operator check-out described above.
+
+### Route inventory
+
+All paths are relative to `/api/v1`. "Session" means the `va_session`
+cookie; "Origin" means the request must also carry exactly one trusted
+`Origin` header (see below).
+
+| Method | Path | Credential | Required permission | Notes |
+|---|---|---|---|---|
+| `GET` | `/health` | none | — | Liveness of the API process only; no database check |
+| `POST` | `/auth/login` | none | — | Origin required; `200` + `Set-Cookie` on success |
+| `POST` | `/auth/logout` | optional | — | Origin required; always `204`, clears the cookie |
+| `GET` | `/auth/me` | session | any role | Identity only (`user_id`, `username`, `role`, `is_active`), `cache-control: no-store` |
+| `POST` | `/employees` | session | `employees:create` | Origin required; `201` |
+| `GET` | `/employees` | session | `employees:read` | Keyset page (`after`, `limit`) |
+| `GET` | `/employees/{employee_id}` | session | `employees:read` | `404 EMPLOYEE_NOT_FOUND` when absent |
+| `PATCH` | `/employees/{employee_id}` | session | `employees:update` | Origin required; `full_name` only |
+| `POST` | `/employees/{employee_id}/deactivate` | session | `employees:deactivate` | Origin required; idempotent |
+| `GET` | `/attendance` | session | `attendance:read` | Whole validated journal, append order |
+| `POST` | `/attendance/{employee_id}/checkout` | session | `attendance:checkout` | Origin required; `201` only after the durable append |
+| `GET` | `/users` | session | `users:manage` | Admin only; paginated |
+| `POST` | `/users` | session | `users:manage` | Admin only; `201` |
+| `PATCH` | `/users/{user_id}/role` | session | `users:manage` | Admin only |
+| `POST` | `/users/{user_id}/deactivate` | session | `users:manage` | Admin only; revokes the target's sessions |
+
+There is no check-in route and no audit-read route: check-in remains
+camera-authorized, and `audit:read` exists in the policy matrix but no HTTP
+route consumes it today.
+
+### Authentication and sessions
+
+- **Login** — `POST /api/v1/auth/login` with `{"username", "password"}`
+  (the only accepted fields; `user_id`, `role` and `is_active` are refused).
+  Success is `200` with the four identity fields in the body and the session
+  token **only** in `Set-Cookie`. Unknown user, wrong password and inactive
+  account all answer the same sanitized `401 AUTHENTICATION_REQUIRED`, so the
+  response cannot be used to enumerate accounts. A throttled attempt answers
+  `429 LOGIN_RATE_LIMITED`; a missing database answers `503`.
+- **Logout** — `POST /api/v1/auth/logout` requires no session and always
+  answers `204`, clearing the cookie even when the session was already expired
+  or revoked. It never reads a body or a query parameter, so a client cannot
+  nominate a different session to revoke.
+- **Current user** — `GET /api/v1/auth/me` returns the authenticated
+  principal's identity and never a credential, with `cache-control: no-store`.
+- **Session cookie** (the only credential the browser holds):
+
+  | Attribute | Value |
+  |---|---|
+  | Name | `va_session` |
+  | `Path` | `/api/v1` (the API namespace only) |
+  | `HttpOnly` | yes — script cannot read it |
+  | `SameSite` | `Lax` |
+  | `Secure` | `false` in development/testing, `true` in staging/production |
+  | `Domain` | unset — host-only, with no override |
+  | `Max-Age` | `43,200` seconds (12 h, the absolute session cap) |
+
+- **Server-side session** — the token is an opaque 256-bit value; only its
+  digest is stored (`user_session`), so a database read cannot replay it.
+  Lifetime is a sliding **8-hour** idle timeout bounded by a **12-hour**
+  absolute cap; the cookie's `Max-Age` equals the absolute cap and is never
+  renewed by activity. There is **no cookie-signing secret** — the cookie is
+  an opaque random token, not a signed assertion, so nothing reads a
+  `SESSION_SECRET`.
+- **`401` vs `403`** — `401 AUTHENTICATION_REQUIRED` means no usable session
+  was presented (absent, malformed, unknown, expired, revoked or inactive),
+  and the message never says which. `403 PERMISSION_DENIED` means the session
+  is valid but the role lacks the permission, and the fixed message names
+  neither the role nor the account.
+- **Trusted origin (CSRF)** — `POST /auth/login` and `POST /auth/logout`
+  always require exactly one `Origin` header equal to a configured trust
+  entry; the four cookie-authenticated business mutations require it whenever
+  the request carries the session cookie. Missing, duplicated, `null`,
+  malformed or untrusted origins answer `403 ORIGIN_NOT_ALLOWED`; there is no
+  `Referer` fallback and no `Host`/`X-Forwarded-*` inference. Because the
+  cookie is `SameSite=Lax`, a cross-site `POST` does not carry it; the explicit
+  guard is the additional half of the same policy for the mutations that are
+  reachable from a browser. Origins are configured with
+  `ATTENDANCE_TRUSTED_ORIGINS` (see `.env.example` and
+  [docs/PHASE6_DOCKER_DEPLOYMENT.md](docs/PHASE6_DOCKER_DEPLOYMENT.md) §7.1).
+  The four user-administration routes do not currently apply the explicit
+  trusted-Origin guard. Although the session cookie uses `SameSite=Lax`, this
+  attribute alone should not be treated as comprehensive CSRF protection.
+  CSRF protection for the three state-changing user-administration routes has
+  not been established and requires separate security review. `SameSite` is
+  evaluated per **site** (scheme and registrable domain), not per origin or
+  port, so it does not separate two origins of the same site; only the Origin
+  guard compares the actual origin.
+  Their `users:manage` check is authentication and authorization, not CSRF
+  protection, and no CSRF token, double-submit cookie or equivalent control
+  exists anywhere in the API. The dashboard BFF does not proxy these routes at
+  all, which does not prevent a browser (or any other client) from calling the
+  API origin directly: the BFF allowlist constrains the dashboard, not the
+  backend.
+- **Login throttling** — after 5 failed attempts for the same normalized
+  username inside a 15-minute window, further attempts answer
+  `429 LOGIN_RATE_LIMITED`; the counter expires with the window (no permanent
+  lockout, no unlock path). The limiter is **process-local**: it does not
+  coordinate across multiple API processes.
+- **Audit** — `auth.login`, `auth.logout` and `authz.denied` events are
+  written best-effort; a restricted audit subsystem never changes the HTTP
+  outcome of a request.
+
+### Roles and permissions
+
+Exactly four roles exist, each with a fixed permission set — no inheritance,
+no hierarchy and no implicit administrative power. The policy lives in
+`src/authz.py`; a permission is never accepted from the client, an unknown or
+non-`Role` value grants nothing, and `is_active = false` grants nothing.
+
+| Role | Permissions |
+|---|---|
+| **Admin** | all eight: `employees:read`, `employees:create`, `employees:update`, `employees:deactivate`, `attendance:read`, `attendance:checkout`, `audit:read`, `users:manage` |
+| **HR Manager** | `employees:read`, `employees:create`, `employees:update`, `attendance:read`, `attendance:checkout` |
+| **Operator** | `employees:read`, `attendance:read`, `attendance:checkout` |
+| **Auditor** | `employees:read`, `attendance:read`, `audit:read` |
+
+Consequences worth knowing before exposing the API: only Admin may change a
+role, deactivate a user or deactivate an employee; only Admin and HR Manager
+may create or rename an employee; Operator cannot create, modify or
+deactivate employee records; Auditor can read employees and attendance but
+cannot check out and has no HTTP route for `audit:read`.
+
+**Unverified at runtime (carried forward, not resolved here):** the Phase 6
+acceptance recorded that only the Admin role was exercised against a running
+deployment — HR Manager, Operator and Auditor behaviour is **UNTESTED** at
+runtime (Phase 6 finding F6). The matrix itself is enforced by unit tests
+(`tests/test_authz.py`, `tests/test_api_rbac.py`), not by a live multi-role
+deployment.
 
 ## Face-detection model (manual download)
 
@@ -572,7 +741,9 @@ containers, zero restarts); `docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md` records 
 offline review and `docs/PHASE6_DOCKER_DEPLOYMENT.md` §13.3 the runtime validation.
 Phase 6 is **complete and accepted with findings** (2026-11-27,
 [docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md));
-Phase 7 is **unlocked but not started**.
+Phase 7 is **in progress** (the liveness stage is uncalibrated and disabled by
+default), Phase 8 checkpoints P8.1–P8.3 are **accepted with findings**
+(2026-12-02), and P8.4 documentation is in progress.
 
 Copy `.env.example` to `.env` and replace every `CHANGE_ME`; never commit `.env`.
 
@@ -589,6 +760,27 @@ only keys actually consumed by the implemented code are listed there.
 | [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) | What is actually done / in progress / blocked |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Technical architecture and decisions |
 | [CHANGELOG.md](CHANGELOG.md) | Actual implemented changes |
+
+## Documentation
+
+- [docs/README.md](docs/README.md) — documentation index (current guidance, evidence,
+  historical records and limitations).
+- [docs/API_REFERENCE.md](docs/API_REFERENCE.md) — the backend HTTP contract as
+  implemented: routes, authentication, authorization, payloads and error codes.
+- [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md) — install, start/stop,
+  migrations, audit operations, backup and restore.
+- [docs/CONFIGURATION_AND_LIMITATIONS.md](docs/CONFIGURATION_AND_LIMITATIONS.md) —
+  environment variables, security constants and the known limitations register.
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — diagnosing common symptoms
+  safely: startup and configuration, database and migrations, authentication and
+  authorization, the BFF proxy, attendance and employee errors, audit and archive
+  problems, backup and recovery, and the escalation criteria.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — contributor guidance: repository layout,
+  prerequisites, setup for Bash, PowerShell and cmd, test/lint/typecheck/build
+  commands, security and privacy invariants, documentation duties and the
+  owner-controlled Git workflow.
+- [docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md) —
+  owner acceptance records and the findings retained with each one.
 
 ## Git policy
 
