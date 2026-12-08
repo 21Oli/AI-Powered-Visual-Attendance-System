@@ -1041,6 +1041,9 @@ def create_app(
         path=API_PREFIX,
         get_user_service=get_user,
         get_session_service=get_sessions,
+        # P8.6 Task 01: the trusted-origin allowlist the three user
+        # mutations' CSRF guard validates against (same setting as login).
+        settings=resolved_settings,
     )
 
     # -- employees ------------------------------------------------------

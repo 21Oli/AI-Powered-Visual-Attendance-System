@@ -28,6 +28,21 @@ builds it through public constructors (:func:`build_user_service`).
 
 No public registration endpoint exists. First-Admin provisioning is a CLI
 operation (:mod:`src.user_provision`).
+
+CSRF protection (P8.6 Task 01)
+------------------------------
+
+The three state-changing routes (``POST /users``, ``PATCH
+/users/{user_id}/role`` and ``POST /users/{user_id}/deactivate``) are
+cookie-authenticated, so each carries the same mutation ``Origin`` guard the
+employee and attendance mutations use
+(:func:`src.api_login.require_trusted_origin_for_mutations_dependency`): when
+the session cookie is present, exactly one ``Origin`` header must canonicalise
+to an exact member of ``ATTENDANCE_TRUSTED_ORIGINS`` or the request is refused
+with the sanitized ``403 ORIGIN_NOT_ALLOWED`` before any service work. The
+guard is declining: a cookie-less caller is decided by authentication alone, so
+a separately authenticated non-browser client is not origin-blocked, and it is
+**not** applied to the safe ``GET /users`` read.
 """
 
 from __future__ import annotations
@@ -40,6 +55,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from src.api_auth import AuthenticatedPrincipal, make_session_dependency
+from src.api_login import require_trusted_origin_for_mutations_dependency
 from src.api_request_context import request_id_for
 from src.audit_service import AuditService
 from src.authz import Permission, permission_dependency
@@ -236,6 +252,7 @@ def register_user_routes(
     path: str,
     get_user_service: Callable[[], UserService],
     get_session_service: Callable[[], Any],
+    settings: AppSettings,
 ) -> None:
     """Register the four user-administration routes on ``app`` (P5.6).
 
@@ -252,11 +269,24 @@ def register_user_routes(
         The application's session-service getter. It authenticates the caller
         through the existing :func:`make_session_dependency`; no repository or
         private attribute is read here.
+    settings:
+        Validated application settings supplying the trusted-origin allowlist
+        (``ATTENDANCE_TRUSTED_ORIGINS``). The three mutations carry the same
+        CSRF guard the employee/attendance mutations use (P8.6 Task 01); an
+        empty allowlist fails closed.
     """
     def _get_principal(request: Request) -> AuthenticatedPrincipal:
         return make_session_dependency(get_session_service())(request)
 
     users_guard = permission_dependency(Permission.USERS_MANAGE, _get_principal)
+
+    # P8.6 Task 01: the CSRF half of the same-origin policy. It is listed after
+    # ``principal`` in each mutation's signature so authentication/RBAC answers
+    # first (401/403), and only a request that already carries the session
+    # cookie is origin-checked. Safe reads carry no guard.
+    mutation_origin_guard = Depends(
+        require_trusted_origin_for_mutations_dependency(settings)
+    )
 
     @app.get(f"{path}{USERS_PATH}")
     def list_users(
@@ -314,6 +344,7 @@ def register_user_routes(
         payload: UserCreateRequest,
         request: Request,
         principal: AuthenticatedPrincipal = Depends(users_guard),
+        _origin: None = mutation_origin_guard,
     ) -> JSONResponse:
         """Create a new user (Admin only)."""
         service = get_user_service()
@@ -357,6 +388,7 @@ def register_user_routes(
         user_id: str,
         request: Request,
         principal: AuthenticatedPrincipal = Depends(users_guard),
+        _origin: None = mutation_origin_guard,
     ) -> JSONResponse:
         """Change another user's role (Admin only)."""
         service = get_user_service()
@@ -394,6 +426,7 @@ def register_user_routes(
         user_id: str,
         request: Request,
         principal: AuthenticatedPrincipal = Depends(users_guard),
+        _origin: None = mutation_origin_guard,
     ) -> JSONResponse:
         """Deactivate another user (Admin only)."""
         service = get_user_service()

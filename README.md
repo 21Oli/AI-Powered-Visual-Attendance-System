@@ -258,9 +258,9 @@ cookie; "Origin" means the request must also carry exactly one trusted
 | `GET` | `/attendance` | session | `attendance:read` | Whole validated journal, append order |
 | `POST` | `/attendance/{employee_id}/checkout` | session | `attendance:checkout` | Origin required; `201` only after the durable append |
 | `GET` | `/users` | session | `users:manage` | Admin only; paginated |
-| `POST` | `/users` | session | `users:manage` | Admin only; `201` |
-| `PATCH` | `/users/{user_id}/role` | session | `users:manage` | Admin only |
-| `POST` | `/users/{user_id}/deactivate` | session | `users:manage` | Admin only; revokes the target's sessions |
+| `POST` | `/users` | session | `users:manage` | Origin required; Admin only; `201` |
+| `PATCH` | `/users/{user_id}/role` | session | `users:manage` | Origin required; Admin only |
+| `POST` | `/users/{user_id}/deactivate` | session | `users:manage` | Origin required; Admin only; revokes the target's sessions |
 
 There is no check-in route and no audit-read route: check-in remains
 camera-authorized, and `audit:read` exists in the policy matrix but no HTTP
@@ -307,29 +307,26 @@ route consumes it today.
   neither the role nor the account.
 - **Trusted origin (CSRF)** — `POST /auth/login` and `POST /auth/logout`
   always require exactly one `Origin` header equal to a configured trust
-  entry; the four cookie-authenticated business mutations require it whenever
-  the request carries the session cookie. Missing, duplicated, `null`,
-  malformed or untrusted origins answer `403 ORIGIN_NOT_ALLOWED`; there is no
-  `Referer` fallback and no `Host`/`X-Forwarded-*` inference. Because the
-  cookie is `SameSite=Lax`, a cross-site `POST` does not carry it; the explicit
-  guard is the additional half of the same policy for the mutations that are
-  reachable from a browser. Origins are configured with
-  `ATTENDANCE_TRUSTED_ORIGINS` (see `.env.example` and
-  [docs/PHASE6_DOCKER_DEPLOYMENT.md](docs/PHASE6_DOCKER_DEPLOYMENT.md) §7.1).
-  The four user-administration routes do not currently apply the explicit
-  trusted-Origin guard. Although the session cookie uses `SameSite=Lax`, this
-  attribute alone should not be treated as comprehensive CSRF protection.
-  CSRF protection for the three state-changing user-administration routes has
-  not been established and requires separate security review. `SameSite` is
-  evaluated per **site** (scheme and registrable domain), not per origin or
-  port, so it does not separate two origins of the same site; only the Origin
-  guard compares the actual origin.
-  Their `users:manage` check is authentication and authorization, not CSRF
-  protection, and no CSRF token, double-submit cookie or equivalent control
-  exists anywhere in the API. The dashboard BFF does not proxy these routes at
-  all, which does not prevent a browser (or any other client) from calling the
-  API origin directly: the BFF allowlist constrains the dashboard, not the
-  backend.
+  entry; the seven cookie-authenticated business mutations (employees,
+  attendance checkout and the three user-administration mutations
+  `POST /users`, `PATCH /users/{user_id}/role`,
+  `POST /users/{user_id}/deactivate`) require it whenever the request carries
+  the session cookie. Missing, duplicated, `null`, malformed or untrusted
+  origins answer `403 ORIGIN_NOT_ALLOWED`; there is no `Referer` fallback and no
+  `Host`/`X-Forwarded-*` inference. Because the cookie is `SameSite=Lax`, a
+  cross-site `POST` does not carry it; the explicit guard is the additional
+  half of the same policy for the mutations that are reachable from a browser.
+  Origins are configured with `ATTENDANCE_TRUSTED_ORIGINS` (see `.env.example`
+  and [docs/PHASE6_DOCKER_DEPLOYMENT.md](docs/PHASE6_DOCKER_DEPLOYMENT.md)
+  §7.1). The read-only `GET /users` carries no Origin guard.
+  Retained limitations: `SameSite=Lax` is evaluated per **site** (scheme and
+  registrable domain), not per origin or port, so on its own it does not
+  separate two origins of the same site; there is still **no CSRF token**,
+  double-submit cookie or equivalent control anywhere in the API, and a request
+  that presents no `Origin` at all is decided by authentication alone; and the
+  dashboard BFF does not proxy the user-administration routes, so the guard
+  protects direct callers of the API origin rather than a current dashboard
+  flow (the BFF allowlist constrains the dashboard, not the backend).
 - **Login throttling** — after 5 failed attempts for the same normalized
   username inside a 15-minute window, further attempts answer
   `429 LOGIN_RATE_LIMITED`; the counter expires with the window (no permanent

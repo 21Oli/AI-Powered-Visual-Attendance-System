@@ -284,23 +284,29 @@ validated.
 ### 6.1 Trusted origins
 
 `ATTENDANCE_TRUSTED_ORIGINS` is an exact allowlist. Login and logout require exactly one
-`Origin` header that canonicalises to a member; the four cookie-authenticated business
-mutations require it whenever the request carries the session cookie. Missing,
+`Origin` header that canonicalises to a member; the seven cookie-authenticated business
+mutations (employees, attendance checkout and the three user-administration mutations)
+require it whenever the request carries the session cookie. Missing,
 duplicated, `null`, malformed or untrusted origins answer `403 ORIGIN_NOT_ALLOWED`.
 There is no `Referer` fallback, no `Host`/`X-Forwarded-*` inference, no wildcard and no
 disable switch. An empty list rejects everything (fail closed). `SOURCE-VERIFIED`
 
 ### 6.2 CSRF status of the user-administration routes (preserved from P8.4.2)
 
-**CSRF protection for the three state-changing user-administration routes has not been
-established and requires separate security review.** `GET /users` is read-only and is not
-included in that statement. Although the session cookie uses `SameSite=Lax`, that
-attribute alone should not be treated as comprehensive CSRF protection: `SameSite` is
-evaluated per site (scheme plus registrable domain), not per origin or port. The
-`users:manage` check is authentication and authorization, not CSRF protection, and no
-CSRF token, double-submit cookie or equivalent control exists anywhere in the API. The
-dashboard BFF does not proxy these routes, which does not prevent a direct call to the
-backend origin. `SOURCE-VERIFIED`
+The three state-changing user-administration routes (`POST /users`,
+`PATCH /users/{user_id}/role`, `POST /users/{user_id}/deactivate`) apply the same
+trusted-Origin guard as the other cookie-authenticated mutations: with the session cookie
+present, exactly one `Origin` header must canonicalise to an exact member of
+`ATTENDANCE_TRUSTED_ORIGINS` or the request is refused `403 ORIGIN_NOT_ALLOWED` before any
+service work (P8.6 Task 01). `GET /users` is read-only and carries no guard.
+`SOURCE-VERIFIED`; `TEST-VERIFIED` (`tests/test_api_user.py`).
+
+Retained limitations: `SameSite=Lax` is still evaluated per site (scheme plus registrable
+domain), not per origin or port, so it is not comprehensive CSRF protection on its own;
+there is still no CSRF token, double-submit cookie or equivalent control anywhere in the
+API, and a request that presents no `Origin` at all is decided by authentication alone;
+and the dashboard BFF does not proxy these routes, so the guard protects direct callers
+of the backend origin rather than a current dashboard flow.
 
 ### 6.3 Session cookie and session policy
 

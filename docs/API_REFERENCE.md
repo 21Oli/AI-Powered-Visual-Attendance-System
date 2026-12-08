@@ -448,11 +448,12 @@ with `created_at` as an ISO 8601 string. No extra keys are emitted.
 ### 5.5 User-administration routes
 
 All four require a session plus `users:manage` (**Admin only**). All four are registered
-by `register_user_routes` (`src/api_user.py`). **None of them applies the explicit
-trusted-Origin guard** — see §8.3. Successful operations are written to the audit
-journal (`user.create`, `user.role_change`, `user.deactivate`). Error bodies from this
-module are the same `{"error": {"code", "message"}}` envelope with fixed, sanitized
-messages.
+by `register_user_routes` (`src/api_user.py`). The three state-changing routes apply the
+explicit trusted-Origin guard whenever the request carries the session cookie (P8.6 Task
+01) — see §8.2 and §8.3; the read-only listing does not. Successful operations are
+written to the audit journal (`user.create`, `user.role_change`, `user.deactivate`).
+Error bodies from this module are the same `{"error": {"code", "message"}}` envelope
+with fixed, sanitized messages.
 
 **`GET /api/v1/users`**
 
@@ -472,7 +473,8 @@ messages.
 **`POST /api/v1/users`**
 
 - Purpose: create a user.
-- Permission: `users:manage`. Origin: **not enforced** (retained limitation).
+- Permission: `users:manage`. Origin: **required when the session cookie is present**
+  (§8.2).
 - Request body: `{"user_id": <string, 1..256 matching ^[A-Za-z0-9_-]+$>, "username": <string, 3..64>, "password": <string, 8..1024>, "role": "Admin"|"HR Manager"|"Operator"|"Auditor"}`;
   `extra="forbid"`.
 - Success: `201` —
@@ -491,7 +493,8 @@ messages.
 **`PATCH /api/v1/users/{user_id}/role`**
 
 - Purpose: change another user's role.
-- Permission: `users:manage`. Origin: **not enforced** (retained limitation).
+- Permission: `users:manage`. Origin: **required when the session cookie is present**
+  (§8.2).
 - Path parameter: `user_id`.
 - Request body: `{"new_role": "Admin"|"HR Manager"|"Operator"|"Auditor"}`;
   `extra="forbid"`.
@@ -506,7 +509,8 @@ messages.
 **`POST /api/v1/users/{user_id}/deactivate`**
 
 - Purpose: deactivate another user and revoke their sessions.
-- Permission: `users:manage`. Origin: **not enforced** (retained limitation).
+- Permission: `users:manage`. Origin: **required when the session cookie is present**
+  (§8.2).
 - Path parameter: `user_id`. Request body: none.
 - Success: `200` — `{"user_id", "username", "is_active", "updated_at"}`.
 - Failures: `400 USER_NOT_FOUND`, `400 SELF_DEACTIVATION`
@@ -606,7 +610,7 @@ paths and employee/biometric data never appear; diagnostics stay in server logs.
 | `400` | `INVALID_LIMIT`, `VALIDATION_FAILED`, `USER_ADMIN_ERROR`, `USER_ALREADY_EXISTS`, `USER_NOT_FOUND`, `INVALID_ROLE`, `PASSWORD_TOO_SHORT`, `LAST_ADMIN_PROTECTED`, `SELF_ROLE_CHANGE`, `SELF_DEACTIVATION`, `ADMIN_ALREADY_EXISTS` | User-administration routes |
 | `401` | `AUTHENTICATION_REQUIRED` | Any session-authenticated route; failed login |
 | `403` | `PERMISSION_DENIED` | RBAC guard (authenticated, insufficient role) |
-| `403` | `ORIGIN_NOT_ALLOWED` | Trusted-Origin guard (login, logout, the four cookie-authenticated business mutations) |
+| `403` | `ORIGIN_NOT_ALLOWED` | Trusted-Origin guard (login, logout, the seven cookie-authenticated business mutations, including the three user-administration routes) |
 | `403` | `FORBIDDEN` | User administration, non-administrator actor |
 | `404` | `EMPLOYEE_NOT_FOUND` | Employee read/rename/deactivate; check-out for an unknown employee |
 | `404` / `405` | `HTTP_ERROR` | Framework routing refusal, rendered through the same envelope with a sanitized detail-derived message |
@@ -648,10 +652,11 @@ development origin elsewhere; tests inject their own list.
 
 - `POST /auth/login` and `POST /auth/logout` **always** require exactly one `Origin`
   header that canonicalises to an allowlist member.
-- The four cookie-authenticated business mutations — `POST /employees`,
+- The seven cookie-authenticated business mutations — `POST /employees`,
   `PATCH /employees/{employee_id}`, `POST /employees/{employee_id}/deactivate`,
-  `POST /attendance/{employee_id}/checkout` — require it **whenever the request presents
-  the session cookie**. The guard runs after authentication, so an expired session still
+  `POST /attendance/{employee_id}/checkout`, `POST /users`,
+  `PATCH /users/{user_id}/role`, `POST /users/{user_id}/deactivate` — require it
+  **whenever the request presents the session cookie**. The guard runs after authentication, so an expired session still
   answers `401` while a forged cross-site mutation answers the sanitized
   `403 ORIGIN_NOT_ALLOWED` before any business work.
 - Safe `GET` routes carry no Origin guard.
@@ -663,22 +668,32 @@ development origin elsewhere; tests inject their own list.
 `PHASE 6 EXECUTED`; the authenticated forged-`Origin` case was **not** re-tested in the
 final lifecycle checkpoint (Phase 6 F7).
 
-### 8.3 Retained CSRF limitation (user administration)
+### 8.3 Trusted-Origin guard on user administration (P8.6 Task 01)
 
-**The three state-changing user-administration routes — `POST /users`,
-`PATCH /users/{user_id}/role`, `POST /users/{user_id}/deactivate` — do not apply the
-explicit trusted-Origin guard.** `GET /users` is read-only and is **not** included in
-that statement.
+The three state-changing user-administration routes — `POST /users`,
+`PATCH /users/{user_id}/role`, `POST /users/{user_id}/deactivate` — now apply the **same**
+trusted-Origin guard as the other cookie-authenticated mutations
+(`require_trusted_origin_for_mutations_dependency`, `src/api_login.py`): when the request
+presents the session cookie, exactly one `Origin` header must canonicalise to an exact
+member of `ATTENDANCE_TRUSTED_ORIGINS`, otherwise the request is refused with the
+sanitized `403 ORIGIN_NOT_ALLOWED` before any service work. The guard is listed after the
+`users:manage` dependency, so a missing or unusable session still answers `401` and a
+non-Admin still answers `403 PERMISSION_DENIED`. `GET /users` is read-only and carries no
+guard. `SOURCE-VERIFIED`; `TEST-VERIFIED` (`tests/test_api_user.py`, CSRF section).
 
-`SameSite=Lax` on the session cookie must **not** be treated as comprehensive CSRF
-protection: `SameSite` is evaluated per site (scheme plus registrable domain), not per
-origin or port. The `users:manage` check is authentication and authorization, **not**
-CSRF protection, and no CSRF token, double-submit cookie or equivalent control exists
-anywhere in the API. The dashboard BFF does not proxy these routes, which does not
-prevent a browser or any other client from calling the backend origin directly: the BFF
-allowlist constrains the dashboard, not the backend. CSRF protection for these three
-routes **has not been established and requires separate security review**.
-`SOURCE-VERIFIED`; preserved from the accepted P8.4.2 correction.
+Remaining limitations of this defence — stated, not repaired:
+
+- `SameSite=Lax` on the session cookie is still evaluated per **site** (scheme plus
+  registrable domain), not per origin or port, so it never separates two origins of the
+  same site. The Origin guard compares the actual origin and is the control that does.
+- There is still **no CSRF token**, double-submit cookie or equivalent anywhere in the
+  API. The defence is Origin-based: a request that presents no `Origin` at all is
+  decided by authentication alone. That is not a CSRF vector for a cookie-less client
+  (there is no ambient credential to abuse), and a cookie-carrying browser request
+  includes `Origin`; it is still why the guard is not a general-purpose CSRF token.
+- The dashboard BFF does not proxy these routes (§8.4), so no current browser flow
+  depends on the guard. It protects any client that calls the API origin directly; the
+  BFF allowlist constrains the dashboard, not the backend.
 
 ---
 

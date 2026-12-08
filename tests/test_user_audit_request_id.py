@@ -42,11 +42,16 @@ from src.api_request_context import (
 )
 from src.api_user import register_user_routes
 from src.authz import PERMISSION_DENIED_CODE, PermissionDenied
+from src.config import AppSettings
 from src.user import Role, User
 from src.user_service import UserService
 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
 HASH = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA"
+
+#: The configured dashboard origin the user mutations' CSRF guard (P8.6 Task
+#: 01) validates against; these calls are same-origin BFF-shaped requests.
+TRUSTED_ORIGIN = "https://attendance.test.invalid"
 
 
 def make_user(
@@ -209,6 +214,9 @@ def build_app(users: list[User]):
         path="/api/v1",
         get_user_service=lambda: service,
         get_session_service=lambda: sessions,
+        settings=AppSettings(
+            app_env="testing", login_trusted_origins=(TRUSTED_ORIGIN,)
+        ),
     )
     return app, audit
 
@@ -274,6 +282,7 @@ def test_route_passes_the_server_generated_request_id_to_the_audit_context() -> 
             "password": "correct-horse-battery",
             "role": "Operator",
         },
+        headers=[("origin", TRUSTED_ORIGIN)],
     )
 
     assert response["status"] == 201
@@ -298,7 +307,7 @@ def test_client_supplied_request_id_cannot_displace_the_server_id() -> None:
             "password": "correct-horse-battery",
             "role": "Operator",
         },
-        headers=[(REQUEST_ID_HEADER, attacker)],
+        headers=[(REQUEST_ID_HEADER, attacker), ("origin", TRUSTED_ORIGIN)],
     )
 
     assert response["status"] == 201

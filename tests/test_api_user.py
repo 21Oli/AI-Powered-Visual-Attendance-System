@@ -22,6 +22,12 @@ from src.api_auth import (
     AuthenticationRequired,
     make_session_dependency,
 )
+from src.api_login import (
+    ORIGIN_NOT_ALLOWED_CODE,
+    ORIGIN_NOT_ALLOWED_MESSAGE,
+    OriginNotAllowed,
+)
+from src.config import AppSettings
 from src.api_request_context import RequestIDMiddleware, REQUEST_ID_HEADER
 from src.api_user import (
     USERS_PATH,
@@ -331,7 +337,14 @@ class FakeSessionService:
         return changed
 
 
-def build_test_app(users=None, admin_user=None):
+#: The one configured dashboard origin these tests treat as trusted. Login and
+#: every cookie-authenticated mutation validate against it (P8.6 Task 01).
+TRUSTED_ORIGIN = "https://attendance.test.invalid"
+#: Any other origin must be refused before business work.
+UNTRUSTED_ORIGIN = "https://evil.test"
+
+
+def build_test_app(users=None, admin_user=None, trusted_origins=(TRUSTED_ORIGIN,)):
     """Build a minimal app that registers the production user routes.
 
     The routes come from :func:`src.api_user.register_user_routes` — not a
@@ -393,18 +406,48 @@ def build_test_app(users=None, admin_user=None):
             headers={REQUEST_ID_HEADER: getattr(request.state, "request_id", "")},
         )
 
+    @app.exception_handler(OriginNotAllowed)
+    async def origin_handler(request, exc):
+        """The shipped sanitized refusal, mirroring ``src.api``."""
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": {
+                    "code": ORIGIN_NOT_ALLOWED_CODE,
+                    "message": ORIGIN_NOT_ALLOWED_MESSAGE,
+                }
+            },
+            headers={REQUEST_ID_HEADER: getattr(request.state, "request_id", "")},
+        )
+
     register_user_routes(
         app,
         path="/api/v1",
         get_user_service=lambda: user_service,
         get_session_service=lambda: session_service,
+        settings=AppSettings(app_env="testing", login_trusted_origins=trusted_origins),
     )
 
     return app, session_service
 
 
-async def call_app(app, *, method: str, path: str, token: str = None, body=None):
-    """Make an ASGI call."""
+async def call_app(
+    app,
+    *,
+    method: str,
+    path: str,
+    token: str = None,
+    body=None,
+    origin: str | None = TRUSTED_ORIGIN,
+    extra_headers=(),
+):
+    """Make an ASGI call.
+
+    ``origin`` defaults to the trusted origin because a browser call that
+    carries the session cookie always carries ``Origin``: that is the shape the
+    same-origin BFF forwards. Pass ``origin=None`` to omit the header (the
+    missing-Origin case) and ``extra_headers`` to send a second or forged one.
+    """
     messages = []
     body_bytes = b""
 
@@ -438,6 +481,10 @@ async def call_app(app, *, method: str, path: str, token: str = None, body=None)
         scope["headers"].append(
             ("cookie".encode(), f"va_session={token}".encode())
         )
+        if origin is not None:
+            scope["headers"].append(("origin".encode(), origin.encode()))
+    for name, value in extra_headers:
+        scope["headers"].append((name.encode(), value.encode()))
     if body is not None:
         body_bytes = json.dumps(body).encode()
         scope["headers"].append(
@@ -461,8 +508,27 @@ async def call_app(app, *, method: str, path: str, token: str = None, body=None)
     }
 
 
-def call(app, *, method, path, token=None, body=None):
-    return asyncio.run(call_app(app, method=method, path=path, token=token, body=body))
+def call(
+    app,
+    *,
+    method,
+    path,
+    token=None,
+    body=None,
+    origin: str | None = TRUSTED_ORIGIN,
+    extra_headers=(),
+):
+    return asyncio.run(
+        call_app(
+            app,
+            method=method,
+            path=path,
+            token=token,
+            body=body,
+            origin=origin,
+            extra_headers=extra_headers,
+        )
+    )
 
 
 def _create_token(session_service, user_id: str):
@@ -778,6 +844,7 @@ def _production_app(users, actor):
         sessions=session_service,
     )
     app = create_app(
+        settings=AppSettings(app_env="testing", login_trusted_origins=(TRUSTED_ORIGIN,)),
         session_service=session_service,
         user_service=user_service,
     )
@@ -961,3 +1028,400 @@ def test_production_app_all_user_routes_require_authentication():
         response = call(app, method=method, path=path, body=body)
         assert response["status"] == 401, (method, path)
         assert response["payload"]["error"]["code"] == AUTHENTICATION_REQUIRED_CODE
+
+
+# ---------------------------------------------------------------------------
+# CSRF: trusted-Origin enforcement on user-administration mutations (P8.6)
+# ---------------------------------------------------------------------------
+#
+# Finding closed by this block: ``POST /users``, ``PATCH /users/{id}/role`` and
+# ``POST /users/{id}/deactivate`` were cookie-authenticated state-changing
+# routes with no established Origin guard, so only ``SameSite=Lax`` stood
+# between a hostile page and an administrator's ambient session.
+#
+# Policy under test (``require_trusted_origin_for_mutations_dependency``):
+# session cookie present -> exactly one canonical Origin that is an exact
+# allowlist member, or the sanitized 403 ORIGIN_NOT_ALLOWED before any service
+# work; no cookie -> the normal 401; a non-Admin -> the normal 403 RBAC answer
+# (authentication and authorization are decided first); safe GET -> untouched.
+
+USER_MUTATIONS = [
+    pytest.param(
+        "POST",
+        "/api/v1/users",
+        {
+            "user_id": "u_csrf",
+            "username": "csrfuser",
+            "password": "password123",
+            "role": "Operator",
+        },
+        id="POST /users",
+    ),
+    pytest.param(
+        "PATCH",
+        "/api/v1/users/target/role",
+        {"new_role": "Auditor"},
+        id="PATCH /users/{id}/role",
+    ),
+    pytest.param(
+        "POST",
+        "/api/v1/users/target/deactivate",
+        None,
+        id="POST /users/{id}/deactivate",
+    ),
+]
+
+
+def _state(users):
+    """The mutable state a refused mutation must leave untouched."""
+    return {uid: (user.role, user.is_active) for uid, user in users._users.items()}
+
+
+def _csrf_app(trusted_origins=(TRUSTED_ORIGIN,)):
+    users = FakeUserRepository(
+        [
+            make_user(user_id="admin", username="adminuser", role=Role.ADMIN),
+            make_user(user_id="target", username="targetuser", role=Role.OPERATOR),
+        ]
+    )
+    app, sessions = build_test_app(
+        users,
+        make_user(user_id="admin", username="adminuser", role=Role.ADMIN),
+        trusted_origins=trusted_origins,
+    )
+    return app, users, _create_token(sessions, "admin")
+
+
+def _assert_refused(response):
+    assert response["status"] == 403
+    assert response["payload"]["error"]["code"] == ORIGIN_NOT_ALLOWED_CODE
+    assert response["payload"]["error"]["message"] == ORIGIN_NOT_ALLOWED_MESSAGE
+
+
+def test_user_mutations_accept_a_trusted_origin():
+    """The same-origin BFF's forwarded Origin reaches the handler."""
+    for method, path, body in (
+        (
+            "POST",
+            "/api/v1/users",
+            {
+                "user_id": "u_csrf",
+                "username": "csrfuser",
+                "password": "password123",
+                "role": "Operator",
+            },
+        ),
+        ("PATCH", "/api/v1/users/target/role", {"new_role": "Auditor"}),
+        ("POST", "/api/v1/users/target/deactivate", None),
+    ):
+        app, users, token = _csrf_app()
+        response = call(
+            app, method=method, path=path, token=token, body=body,
+            origin=TRUSTED_ORIGIN,
+        )
+        assert response["status"] in {200, 201}, (method, path, response)
+        if method == "POST" and path == "/api/v1/users":
+            assert users.get("u_csrf") is not None
+        elif method == "PATCH":
+            assert users.get("target").role is Role.AUDITOR
+        else:
+            assert users.get("target").is_active is False
+
+
+@pytest.mark.parametrize("method,path,body", USER_MUTATIONS)
+def test_untrusted_origin_is_refused_without_a_state_change(method, path, body):
+    app, users, token = _csrf_app()
+    before = _state(users)
+
+    response = call(
+        app, method=method, path=path, token=token, body=body,
+        origin=UNTRUSTED_ORIGIN,
+    )
+
+    _assert_refused(response)
+    assert _state(users) == before
+
+
+@pytest.mark.parametrize("method,path,body", USER_MUTATIONS)
+def test_missing_origin_is_refused_for_a_cookie_authenticated_mutation(
+    method, path, body
+):
+    app, users, token = _csrf_app()
+    before = _state(users)
+
+    response = call(app, method=method, path=path, token=token, body=body, origin=None)
+
+    _assert_refused(response)
+    assert _state(users) == before
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "null",
+        "",
+        "   ",
+        "https://attendance.test.invalid/users",
+        "https://attendance.test.invalid?x=1",
+        "ftp://attendance.test.invalid",
+        "https://user:pass@attendance.test.invalid",
+        "https://attendance.test.invalid.evil.test",
+        "https://attendance.test.invalid:8443",
+        "https://sub.attendance.test.invalid",
+        "not-an-origin",
+        "https://attendance.test.invalid, https://evil.test",
+    ],
+)
+def test_malformed_or_lookalike_origin_is_refused(origin: str):
+    app, users, token = _csrf_app()
+    before = _state(users)
+
+    response = call(
+        app, method="POST", path="/api/v1/users", token=token,
+        origin=origin,
+        body={"user_id": "u_csrf", "username": "csrfuser", "password": "password123", "role": "Operator"},
+    )
+
+    _assert_refused(response)
+    assert _state(users) == before
+
+
+@pytest.mark.parametrize("method,path,body", USER_MUTATIONS)
+def test_duplicate_origin_headers_are_refused(method, path, body):
+    """A proxy that appends a second Origin must not become 'first wins'."""
+    app, users, token = _csrf_app()
+    before = _state(users)
+
+    response = call(
+        app, method=method, path=path, token=token, body=body,
+        extra_headers=[("origin", UNTRUSTED_ORIGIN)],
+    )
+
+    _assert_refused(response)
+    assert _state(users) == before
+
+
+@pytest.mark.parametrize("method,path,body", USER_MUTATIONS)
+def test_forwarded_headers_cannot_substitute_for_a_trusted_origin(method, path, body):
+    """``Host``/``X-Forwarded-*`` are never consulted, and never trusted."""
+    for origin in (None, UNTRUSTED_ORIGIN):
+        app, users, token = _csrf_app()
+        before = _state(users)
+
+        response = call(
+            app, method=method, path=path, token=token, body=body, origin=origin,
+            extra_headers=[
+                ("host", "attendance.test.invalid"),
+                ("x-forwarded-host", "attendance.test.invalid"),
+                ("x-forwarded-proto", "https"),
+                ("x-forwarded-for", "203.0.113.7"),
+                ("referer", f"{TRUSTED_ORIGIN}/users"),
+            ],
+        )
+
+        _assert_refused(response)
+        assert _state(users) == before
+
+
+@pytest.mark.parametrize("method,path,body", USER_MUTATIONS)
+def test_no_cookie_answers_401_not_an_origin_refusal(method, path, body):
+    """Origin checking never pre-empts authentication."""
+    app, users, _ = _csrf_app()
+    before = _state(users)
+
+    response = call(
+        app, method=method, path=path, body=body, origin=UNTRUSTED_ORIGIN
+    )
+
+    assert response["status"] == 401
+    assert response["payload"]["error"]["code"] == AUTHENTICATION_REQUIRED_CODE
+    assert _state(users) == before
+
+
+def test_invalid_session_with_untrusted_origin_answers_401():
+    app, users, _ = _csrf_app()
+    before = _state(users)
+
+    response = call(
+        app, method="POST", path="/api/v1/users", token="not-a-real-session",
+        origin=UNTRUSTED_ORIGIN,
+        body={"user_id": "u_csrf", "username": "csrfuser", "password": "password123", "role": "Operator"},
+    )
+
+    assert response["status"] == 401
+    assert _state(users) == before
+
+
+def test_non_admin_is_denied_before_the_origin_check():
+    """RBAC still answers first for an authenticated non-Admin caller."""
+    users_repo = FakeUserRepository(
+        [
+            make_user(user_id="admin", username="adminuser", role=Role.ADMIN),
+            make_user(user_id="op", username="opuser", role=Role.OPERATOR),
+        ]
+    )
+    app, sessions = build_test_app(
+        users_repo, make_user(user_id="op", username="opuser", role=Role.OPERATOR)
+    )
+    token = _create_token(sessions, "op")
+
+    for origin in (TRUSTED_ORIGIN, UNTRUSTED_ORIGIN, None):
+        response = call(
+            app, method="POST", path="/api/v1/users/target/deactivate",
+            token=token, origin=origin,
+        )
+        assert response["status"] == 403
+        assert response["payload"]["error"]["code"] == PERMISSION_DENIED_CODE
+
+
+def test_user_listing_reads_ignore_origin():
+    app, _, token = _csrf_app()
+    for origin in (None, UNTRUSTED_ORIGIN):
+        response = call(app, method="GET", path="/api/v1/users", token=token, origin=origin)
+        assert response["status"] == 200
+        assert response["status"] != 403
+
+
+def test_empty_allowlist_fails_closed():
+    """No configured origin means no user mutation is accepted."""
+    app, users, token = _csrf_app(trusted_origins=())
+    before = _state(users)
+
+    response = call(
+        app, method="POST", path="/api/v1/users", token=token,
+        origin=TRUSTED_ORIGIN,
+        body={"user_id": "u_csrf", "username": "csrfuser", "password": "password123", "role": "Operator"},
+    )
+
+    _assert_refused(response)
+    assert _state(users) == before
+
+
+def test_refusal_leaks_no_origin_token_or_cookie():
+    app, _, token = _csrf_app()
+
+    response = call(
+        app, method="POST", path="/api/v1/users", token=token,
+        origin=UNTRUSTED_ORIGIN,
+        body={"user_id": "u_csrf", "username": "csrfuser", "password": "password123", "role": "Operator"},
+    )
+
+    text = response["body"].decode("latin-1")
+    assert response["payload"] == {
+        "error": {
+            "code": ORIGIN_NOT_ALLOWED_CODE,
+            "message": ORIGIN_NOT_ALLOWED_MESSAGE,
+        }
+    }
+    assert UNTRUSTED_ORIGIN not in text
+    assert TRUSTED_ORIGIN not in text
+    assert token not in text
+    names = [key.lower() for key, _ in response["headers"]]
+    assert "set-cookie" not in names
+    assert "access-control-allow-origin" not in names
+
+
+# ---------------------------------------------------------------------------
+# Wiring and cookie-shape regressions (P8.6 Task 01 addendum)
+# ---------------------------------------------------------------------------
+#
+# The tests above build the routes through ``register_user_routes`` directly, so
+# they would still pass if ``create_app`` forgot to inject the settings object
+# and the guard silently saw an empty allowlist. These pin the composition and
+# the two cookie shapes that could otherwise sidestep the cookie-conditional
+# check.
+
+
+def test_production_composition_enforces_the_guard_on_user_mutations():
+    """``create_app`` really wires the allowlist into the three mutations."""
+    users = FakeUserRepository(
+        [
+            make_user(user_id="admin", username="adminuser", role=Role.ADMIN),
+            make_user(user_id="target", username="targetuser", role=Role.OPERATOR),
+        ]
+    )
+    app, sessions = _production_app(
+        users, make_user(user_id="admin", username="adminuser", role=Role.ADMIN)
+    )
+    token = _create_token(sessions, "admin")
+    before = _state(users)
+
+    for method, path, body in (
+        (
+            "POST",
+            "/api/v1/users",
+            {
+                "user_id": "u_csrf",
+                "username": "csrfuser",
+                "password": "password123",
+                "role": "Operator",
+            },
+        ),
+        ("PATCH", "/api/v1/users/target/role", {"new_role": "Auditor"}),
+        ("POST", "/api/v1/users/target/deactivate", None),
+    ):
+        # Missing Origin through the real application factory.
+        refused = call(app, method=method, path=path, token=token, body=body, origin=None)
+        _assert_refused(refused)
+        # Untrusted Origin, same route.
+        hostile = call(
+            app, method=method, path=path, token=token, body=body,
+            origin=UNTRUSTED_ORIGIN,
+        )
+        _assert_refused(hostile)
+        assert _state(users) == before, (method, path)
+
+    # The trusted origin through the same composition still succeeds.
+    created = call(
+        app, method="POST", path="/api/v1/users", token=token,
+        origin=TRUSTED_ORIGIN,
+        body={
+            "user_id": "u_csrf",
+            "username": "csrfuser",
+            "password": "password123",
+            "role": "Operator",
+        },
+    )
+    assert created["status"] == 201
+
+
+def test_empty_session_cookie_value_cannot_skip_the_origin_guard():
+    """``va_session=`` is falsy for the guard, but authentication still refuses.
+
+    The dependency returns early when the cookie lookup is empty, so this pins
+    that the request is then decided by authentication (401) rather than reaching
+    a handler unguarded.
+    """
+    app, users, _ = _csrf_app()
+    before = _state(users)
+
+    response = call(
+        app,
+        method="POST",
+        path="/api/v1/users",
+        origin=UNTRUSTED_ORIGIN,
+        extra_headers=[("cookie", "va_session=")],
+        body={"user_id": "u_csrf", "username": "csrfuser", "password": "password123", "role": "Operator"},
+    )
+
+    assert response["status"] == 401
+    assert response["payload"]["error"]["code"] == AUTHENTICATION_REQUIRED_CODE
+    assert _state(users) == before
+
+
+def test_a_live_cookie_among_other_pairs_still_requires_a_trusted_origin():
+    """Extra cookie pairs must not hide the session cookie from the guard."""
+    app, users, token = _csrf_app()
+    before = _state(users)
+
+    response = call(
+        app,
+        method="POST",
+        path="/api/v1/users",
+        origin=UNTRUSTED_ORIGIN,
+        extra_headers=[("cookie", f"theme=dark; va_session={token}; lang=en")],
+        body={"user_id": "u_csrf", "username": "csrfuser", "password": "password123", "role": "Operator"},
+    )
+
+    _assert_refused(response)
+    assert _state(users) == before

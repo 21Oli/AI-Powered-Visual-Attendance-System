@@ -4,6 +4,23 @@ All notable changes to the AI-Powered Visual Attendance System.
 Contains **actual implemented changes only** — future work is not listed
 as done. Format based on Keep a Changelog.
 
+## [Unreleased] — Phase 8, P8.6 Task 01: CSRF protection for user administration
+
+### Fixed
+
+* **CSRF (security): `POST /users`, `PATCH /users/{user_id}/role` and `POST /users/{user_id}/deactivate` were cookie-authenticated state-changing routes with no trusted-Origin guard** — a hostile cross-site page could reach them with an administrator's ambient session, leaving `SameSite=Lax` as the only defence. All three now carry the existing `require_trusted_origin_for_mutations_dependency` guard: with the session cookie present, exactly one `Origin` header must canonicalise to an exact `ATTENDANCE_TRUSTED_ORIGINS` member or the request answers the sanitized `403 ORIGIN_NOT_ALLOWED` before any service work. The guard runs after the `users:manage` dependency, so `401` and `403 PERMISSION_DENIED` keep precedence; `GET /users` is unaffected; a cookie-less, separately authenticated client is still decided by authentication alone; no wildcard, no `Referer` fallback and no `Host`/`X-Forwarded-*` inference were added, and no CORS behaviour changed.
+
+### Changed
+
+* `src/api_user.py` — `register_user_routes` takes the validated `AppSettings` and applies the mutation Origin guard to the three state-changing routes; `src/api.py` injects the existing resolved settings (no new setting).
+* Tests: `tests/test_api_user.py` gains a CSRF section (trusted/untrusted/missing/malformed/lookalike/duplicate Origin, forwarded-header and `Referer` manipulation, empty allowlist, 401 and RBAC precedence, safe-read pass-through, sanitized refusal, and no-state-change assertions for all three routes); `tests/test_api_user.py` and `tests/test_user_audit_request_id.py` harnesses now supply the trusted-origin setting and a same-origin BFF-shaped `Origin` header.
+* Documentation: `README.md`, `docs/API_REFERENCE.md` (§5.5, §8.2, §8.3, error table) and `docs/CONFIGURATION_AND_LIMITATIONS.md` (§6.1, §6.2) now describe the guard on these three routes and the limitations that remain (no CSRF token; `SameSite` is per site; the BFF does not proxy these routes).
+
+### Notes
+
+* P8.5 remains **EXECUTION COMPLETE — PENDING OWNER ACCEPTANCE**; this task does not accept it. The P8.5 report and the owner acceptance ledger were not modified.
+* No database, camera, biometric, deployment or Git-history change. Not a production-readiness or deployment-clearance claim.
+
 ## [Unreleased] — Phase 8, P8.4.4–P8.4.8: documentation set completion and final consistency audit
 
 ### Added
