@@ -4,8 +4,8 @@
 **Task:** P8.6 Task 05 (revised by Task 05A) — PostgreSQL Backup and Restore Requirements and Design
 **Finding under design:** R-07 (Medium) — No PostgreSQL dump/restore tooling
 **Date of design:** 2026-12-08
-**Revision:** 2026-12-09 (Task 05F — conditional encryption behavior and manifest encryption record; §5.2 and §7.2 reconciled; see §17)
-**Previous revisions:** 2026-12-09 (Task 05E — fail-closed SSL client-key policy, separate backup/restore authorization tracks and restore-isolation safety wording); 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment); 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
+**Revision:** 2026-12-09 (Task 05G — four authorization levels that separate synthetic-only work from real-data backup, fixed Option A backup sequence, current-revision wording; see §17)
+**Previous revisions:** 2026-12-09 (Task 05F — conditional encryption behavior and manifest encryption record); 2026-12-09 (Task 05E — fail-closed SSL client-key policy, separate backup/restore authorization tracks and restore-isolation safety wording); 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment); 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
 **Document path:** `docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md`
 
 This document is a requirements and technical design. It does not implement `tools/db_backup.py`
@@ -48,10 +48,16 @@ described a real-target restore as safe under an operational precondition while 
 that description. Task 05F corrects one further inconsistency: §7.2 described an unencrypted
 artifact and a fixed `encrypted: false` manifest value as the initial-version behaviour, which
 preselected Option B even though §5.2 states that neither option is selected. §7.2 and §7.3 now
-follow whichever policy the owner selects and assume neither.
+follow whichever policy the owner selects and assume neither. Task 05G corrects three further
+review findings: §5.2 allowed separately authorized synthetic-data development while Track A
+stage A1 required the encryption decision; the order of archive validation, encryption, hashing
+and promotion in §7.2 was not fixed, and `encryption_verified` was conditional although a
+successful Option A backup needs verified encryption; and §18 still described the document as
+consistent after Task 05E. §5.12.1 now defines four authorization levels, §7.4 fixes the ordered
+Option A sequence, and the current-revision statements name Task 05G.
 
-**Recommendation: NEEDS OWNER DECISIONS.** No implementation track is authorized today
-(§5.12). The design is implementation-ready only per track, once the owner confirms the policy
+**Recommendation: NEEDS OWNER DECISIONS.** No authorization level and no implementation track
+is authorized today (§5.12.1). The design is implementation-ready only per track, once the owner confirms the policy
 defaults in §6 and resolves the items in §15 that the track names.
 
 ---
@@ -143,13 +149,14 @@ Task 04 report: `docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.m
 - **FR-14** *(Task 05A)* Restore fails closed when the target identity cannot be established,
   and never drops, recreates, truncates or deletes a target database or a partially restored
   target.
-- **FR-15** *(Task 05A; made conditional by Task 05F)* No tool claims encryption at rest.
-  Under Option A every artifact is encrypted with the owner-approved mechanism, and an
-  unencrypted completed artifact is never written outside an approved protected temporary
-  location. Under Option B an unencrypted artifact may be written only to an owner-approved
-  restricted local destination, and only after the owner records written acceptance. While
-  neither option is selected, no artifact is described as protected or encrypted and the tool
-  assumes neither policy (§5.2, §7.2).
+- **FR-15** *(Task 05A; made conditional by Task 05F; ordered by Task 05G)* No tool claims
+  encryption at rest. Under Option A every artifact is encrypted with the owner-approved
+  mechanism, an unencrypted completed artifact is never written outside an approved protected
+  temporary location, and an encryption or verification failure fails closed with no unencrypted
+  fallback (§5.2, §7.2, §7.4). Under Option B an unencrypted artifact may be written only to an
+  owner-approved restricted local destination, and only after the owner records written
+  acceptance. While neither option is selected, no artifact is described as protected or
+  encrypted and the tool assumes neither policy (§5.2, §7.2).
 - **FR-16** *(Task 05B)* The tools separate four data items: the original credential-bearing
   source, the sanitized representation used for output, the actual password secret, and the
   mechanism that carries the secret to the subprocess. A masked or sanitized DSN is never
@@ -189,10 +196,13 @@ Task 04 report: `docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.m
   database password is never reused as the key passphrase, no interactive prompt is permitted,
   and no passphrase is placed in `argv`, the child environment, a log, an error, a manifest or
   the password file (§5.8.10).
-- **FR-25** *(Task 05E)* Backup implementation and restore implementation have separate
-  authorization tracks with separate prerequisites (§5.12). No authorization label is applied
-  without an explicit owner decision, and synthetic-data backup work never authorizes restore
-  work.
+- **FR-25** *(Task 05E; levels added by Task 05G)* Backup implementation and restore
+  implementation have separate authorization tracks with separate prerequisites (§5.12). No
+  authorization label is applied without an explicit owner decision, and synthetic-data backup
+  work never authorizes restore work. Synthetic-only development, controlled validation on a
+  disposable synthetic database, real metadata backup and production use are four separate
+  authorization levels (§5.12.1); the first two need no encryption decision and neither of them
+  authorizes real data.
 - **FR-26** *(Task 05E)* No real-target restore safety claim is made until the owner approves
   an isolation approach and controlled testing validates it. Where that isolation cannot be
   established, the restore refuses or stays unapproved for real-target use (§5.10.2).
@@ -201,6 +211,13 @@ Task 04 report: `docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.m
   mechanism identifier where one exists. It records no key, passphrase or credential, and it
   does not record `encrypted: false` as a universal initial-version value while the policy is
   unresolved (§5.2, §7.3).
+- **FR-28** *(Task 05G)* Under Option A the backup follows one fixed sequence: dump into the
+  protected temporary location, validate the plaintext archive inside that location, encrypt
+  with the owner-approved mechanism, verify the final encrypted artifact, compute SHA-256 and
+  size of that same retained artifact, write and verify the manifest, then promote the artifact
+  and the manifest into the final immutable location (§7.4). An artifact is reported as a
+  completed backup only when every step succeeded, the manifest hashes the artifact that is
+  retained, and `encryption_verified` is `true` for every promoted Option A artifact.
 
 ### 4.2 Non-functional requirements
 
@@ -238,6 +255,7 @@ Each row is a **proposed default** requiring owner confirmation. Nothing here is
 | Credential handling | Restricted temporary libpq password file for the database password only; the secret comes from the original source, never from a masked DSN; no secrets in `argv` (§5.8) | `src/db.py` masks passwords; existing CLIs take no DSN argument | **REQUIRES OWNER APPROVAL — mechanism does not exist today** |
 | SSL client keys | **All client-key material refused** in the initial version: `sslpassword` (empty or not), `sslkey` or `sslcert` set, or an unset `sslkey` that resolves to an existing default key file; an absent encryption marker is never accepted as proof (§5.8.10) | `src/db.py` masks `sslpassword`; no preflight check can establish that a key cannot ask for a passphrase | **REQUIRES OWNER DECISION — refusal policy proposed, no mechanism** |
 | Implementation authorization | Two independent tracks (backup, restore) with separate prerequisites; no track authorized today (§5.12) | Task 05E consistency correction | **NOT AUTHORIZED — owner decision required per track** |
+| Authorization levels | Four levels: L1 synthetic-only development, L2 controlled validation on a disposable synthetic database, L3 real metadata backup, L4 production-capable operation; L1 and L2 need no encryption decision and neither authorizes real data (§5.12.1) | Safety requirement (new in Task 05G) | **NOT AUTHORIZED — no level applied** |
 | Allowlist read integrity | One read from one pinned handle, then a path identity and metadata recheck; no claim that a single hash or read detects every concurrent modification (§5.9.2 check 10, §5.9.5) | Safety requirement (new in Task 05C, aligned in Task 05D) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
 
 ### 5.1 Retention (proposed)
@@ -273,6 +291,13 @@ choose one. **This document selects neither.**
 - If a passphrase-based mechanism is approved, the passphrase is handled exactly like a
   database password (§5.8): never in `argv`, never logged, handed to the subprocess through a
   restricted mechanism.
+- The owner must also approve a **verification procedure** for the final encrypted artifact. If
+  no acceptable procedure can be approved, Option A cannot be completed and no backup under it
+  is reported as successful (§7.4, §15 item 2).
+- The order is fixed (§7.4): dump into the protected temporary location, validate the plaintext
+  archive there, encrypt, verify the encrypted artifact, hash and size the retained artifact,
+  write and verify the manifest, then promote into the immutable location. Plaintext never
+  leaves the protected location, and a verification failure fails closed.
 - Until the mechanism is implemented **and** tested, the tooling makes no encryption claim and
   the artifact is not considered protected.
 - Option A blocks the initial implementation until the dependency or external tool is
@@ -297,17 +322,22 @@ choose one. **This document selects neither.**
 - Offsite, removable-media, cloud, network-share or otherwise unprotected storage stays
   **prohibited** until encryption is implemented and accepted.
 
-#### If neither option is selected (Task 05F)
+#### If neither option is selected (Task 05F; boundary defined in Task 05G)
 
 - The decision stays unresolved. It is item 1 in §15, and silence is not a choice.
 - The implementation assumes neither policy. It does not encrypt by default, and it does not
   treat the absence of encryption as an accepted state.
-- No real application metadata backup is authorized in this state (§5.12, Track A stages A2 and
-  above).
-- Synthetic-data development authorization, if the owner grants it separately, permits code and
-  offline tests on synthetic data only. It is never permission to back up real data, and it is
-  never permission to store a synthetic artifact somewhere the selected policy would forbid for
-  a real one.
+- No real application metadata backup is authorized in this state (§5.12, level L3 and stage A2).
+- **Synthetic-data authorization is separate from this decision (Task 05G).** The four levels in
+  §5.12.1 keep it separate. Coding and offline tests on synthetic data (L1) need no encryption
+  option. Controlled validation on a disposable synthetic database (L2) needs its own recorded
+  owner authorization. Neither level is permission to back up real data, and neither is
+  permission to retain or store a synthetic artifact where the selected policy would forbid a
+  real one: an L2 artifact stays in a disposable location that the run removes, and no artifact
+  from L1 or L2 is retained, copied or moved off the host.
+- **Neither level reaches real data.** Real application metadata, employee information,
+  credentials, production databases and production backup destinations stay out of L1 and L2,
+  and a real-data backup needs level L3, which owns the encryption decision.
 - No artifact, manifest field, log line or document may describe an artifact as encrypted,
   protected, or encrypted at rest while this state holds.
 
@@ -361,8 +391,8 @@ embeddings."
   client version (`pg_dump --version`). Restore refuses the artifact if the recorded server
   major version does not match the target server's major version.
 - **Metadata recorded:** server version string, client version string, dump format, timestamp
-  (UTC), schema version, database name, host/port (sanitized), artifact SHA-256 list, and the
-  manifest encryption record of §7.3.
+  (UTC), schema version, database name, host/port (sanitized), the SHA-256 and byte size of
+  each retained artifact (§7.4), and the manifest encryption record of §7.3.
 - **Cross-major restore:** prohibited in the initial version. If the owner wishes to support
   it, it requires explicit validation evidence.
 
@@ -1125,7 +1155,8 @@ and a collision is rejected. Both rules cannot hold. The corrected policy:
    `backups/attendance-2026-12-09T101500Z/`.
 5. The tool writes into a staging subdirectory it creates for this run (for example
    `.incomplete-<random>` inside the destination) and promotes the artifact into place only
-   after verification. Promotion fails rather than overwrites when the final name exists.
+   after verification — under Option A only after every step of §7.4 succeeded. Promotion fails
+   rather than overwrites when the final name exists.
 6. A staging directory left by a **previous, interrupted** run is never adopted, deleted or
    reused: the tool refuses (exit 2) and reports its path so the operator can inspect and
    delete it deliberately.
@@ -1138,7 +1169,8 @@ and a collision is rejected. Both rules cannot hold. The corrected policy:
 
 §15 previously said that implementation must not begin until every owner decision is resolved,
 while §18 said the backup tool could be built and tested on synthetic data. Both cannot govern.
-Task 05E separates the two tracks. **Neither track is authorized today.**
+Task 05E separates the two tracks. Task 05G adds the levels that separate synthetic-only work
+from real-data work (§5.12.1). **Neither track and no level is authorized today.**
 
 **Status labels used in this section.** They describe the framework; this document applies none
 of them.
@@ -1151,17 +1183,48 @@ of them.
 | AUTHORIZED FOR CONTROLLED VALIDATION | A disposable loopback-only instance may be used under the Task 03 discipline |
 | PRODUCTION USE NOT AUTHORIZED | The tool must not be used on real data or on a real target |
 
+#### 5.12.1 Authorization levels (Task 05G)
+
+Four levels separate synthetic work from real-data work. They are cumulative: a higher level
+includes the lower one. **No level is authorized today, and this document applies none of them.**
+
+| Level | Activity | Database | Destination | Encryption decision needed |
+|---|---|---|---|---|
+| **L1 — synthetic-only development** | coding and offline unit tests | none: no connection and no subprocess that connects | none: no artifact is written or retained | No — item 1 is not a prerequisite |
+| **L2 — synthetic-data controlled validation** | running the tool against a disposable synthetic database | one disposable, loopback-only instance with synthetic data only, under the Task 03 discipline | a disposable directory that the run removes; no artifact is copied, retained, published or moved off the host | No — item 1 is not a prerequisite |
+| **L3 — real application metadata backup** | a backup of the real metadata database | the application database | an owner-approved restricted destination | **Yes** — item 1, plus item 2 under Option A |
+| **L4 — production-capable backup operation** | scheduled or operator production use | the application database | the approved destination, with retention | Yes, plus the operational decisions |
+
+Rules:
+
+- **L1 and L2 never touch real data.** They exclude real application metadata, employee
+  information, credentials, production databases and production backup destinations. A
+  disposable database that carries copied real records is real data and is refused.
+- **L1 and L2 do not authorize a real-data backup.** Neither level grants any part of L3 or L4,
+  and the encryption decision stays open while they run.
+- **L2 needs its own explicit authorization.** A general synthetic-data authorization does not
+  cover a validation run. Each run needs a recorded owner authorization that names the
+  disposable instance, and it uses a database whose objects are synthetic only.
+- **A retained artifact needs L3 and the encryption decision.** Under Option A an artifact
+  written outside a protected temporary location must be encrypted, so no artifact from L1 or L2
+  is retained. Under Option B a retained artifact needs the recorded written acceptance. While
+  neither option is selected, L1 and L2 artifacts are destroyed at the end of the run.
+- **The labels are not approvals.** No level is applied without an explicit owner decision
+  (§15 item 19).
+
 #### Track A — backup CLI (`tools/db_backup.py`)
 
-| Stage | Prerequisite decisions | Proposed label today |
-|---|---|---|
-| A1 — coding and offline tests on synthetic data | §15 items 1, 5 and 17; item 2 only if Option A is chosen | NOT AUTHORIZED |
-| A2 — handling real application metadata | A1 complete, plus the encryption decision (item 1) and, if Option A, its mechanism (item 2), plus an owner-approved restricted destination (§5.2) | NOT AUTHORIZED |
-| A3 — a backup represented as production-capable | A2 complete, plus items 7, 8, 9, 10 and 11, plus host evidence for §5.8.8 | NOT AUTHORIZED |
-| A4 — backup operations production-ready | A3 complete, plus recorded validation evidence and owner acceptance | NOT AUTHORIZED |
+| Stage | Level | Prerequisite decisions | Proposed label today |
+|---|---|---|---|
+| A1a — synthetic-only coding and offline tests, no database connection | L1 | §15 items 5 and 17 | NOT AUTHORIZED |
+| A1b — controlled validation against a disposable synthetic database | L2 | A1a complete, plus a recorded owner authorization for the run, a disposable loopback-only instance, and a disposable destination the run removes | NOT AUTHORIZED |
+| A2 — handling real application metadata | L3 | A1b complete, plus the encryption decision (item 1) and, if Option A, its mechanism and verification procedure (item 2), plus an owner-approved restricted destination (§5.2) | NOT AUTHORIZED |
+| A3 — a backup represented as production-capable | L4 | A2 complete, plus items 7, 8, 9, 10 and 11, plus host evidence for §5.8.8 | NOT AUTHORIZED |
+| A4 — backup operations production-ready | L4 | A3 complete, plus recorded validation evidence and owner acceptance | NOT AUTHORIZED |
 
 Track A does not need items 12–16 or 18. A backup never writes to a database and never reads
-the allowlist. Items 3, 4, 6 and 13 do not apply to it.
+the allowlist, so no stage needs item 3 or item 12. Items 4, 6 and 13 do not apply to it,
+including at level L2, which connects to a disposable database only.
 
 #### Track B — restore CLI (`tools/db_restore.py`)
 
@@ -1182,12 +1245,13 @@ Track A stage unlocks any of them.**
 
 | Stage | Prerequisite | Proposed label today |
 |---|---|---|
-| B1 — coding and offline tests | Every prerequisite above | NOT AUTHORIZED |
-| B2 — controlled validation on a disposable loopback instance | B1, plus approved isolation and demonstrated empty-target validation | NOT AUTHORIZED |
-| B3 — restore on a real target | B2, plus validated isolation evidence and owner acceptance | PRODUCTION USE NOT AUTHORIZED |
+| B1 — coding and offline tests (L1) | Every prerequisite above | NOT AUTHORIZED |
+| B2 — controlled validation on a disposable loopback instance (L2) | B1, plus approved isolation and demonstrated empty-target validation | NOT AUTHORIZED |
+| B3 — restore on a real target (L3 and L4 equivalent) | B2, plus validated isolation evidence and owner acceptance | PRODUCTION USE NOT AUTHORIZED |
 
-**Nothing in this section authorizes work.** Track A completion does not imply Track B. No label
-is applied without an explicit owner decision recorded in §15 (item 19).
+**Nothing in this section authorizes work.** Track A completion does not imply Track B, and no
+level of §5.12.1 unlocks a Track B stage that the table above does not name. No label is applied
+without an explicit owner decision recorded in §15 (item 19).
 
 ---
 
@@ -1197,7 +1261,8 @@ is applied without an explicit owner decision recorded in §15 (item 19).
 |---|---|---|---|
 | Retention policy | 7 daily / 4 weekly / 3 monthly; no pruning | Proposed policy | Requires owner confirmation |
 | Encryption approach | **Option A (mandatory) or Option B (deferred with written acceptance)** — no default chosen | §5.2 | **REQUIRES OWNER DECISION** |
-| Encryption mechanism/dependency (only if Option A) | None proposed; owner must approve | No existing dependency | **REQUIRES OWNER DECISION** |
+| Encryption mechanism/dependency (only if Option A) | None proposed; the owner must approve the mechanism, its dependency and the verification procedure for the final encrypted artifact | No existing dependency | **REQUIRES OWNER DECISION** |
+| Option A ordered sequence | Dump, plaintext archive validation, encryption, verification of the encrypted artifact, SHA-256 and size of the retained artifact, manifest, promotion; verification failure fails closed (§7.4) | §7.4 (new in Task 05G) | **REQUIRES OWNER APPROVAL — verification procedure is part of item 2** |
 | Manifest encryption fields | Only what the selected policy requires: the policy record, whether encryption was applied and verified, and the approved mechanism identifier; no secret; no universal `encrypted: false` (§7.3) | §5.2, §7.3 | **REQUIRES OWNER DECISION — follows §15 item 1** |
 | Scheduling | Manual CLI initially | Proposed scope | Requires owner confirmation |
 | Offsite storage | Prohibited until encryption is accepted | Proposed scope | Requires owner confirmation |
@@ -1221,6 +1286,7 @@ is applied without an explicit owner decision recorded in §15 (item 19).
 | Empty-target definition | Enumerated allowed object set (system catalogs, `public` schema with no objects, `plpgsql`) | §5.10.1 (new in Task 05B) | Requires owner confirmation |
 | Completed backup artifacts | Immutable; non-empty destination refused; no overwrite option | §5.11 (new in Task 05B) | Requires owner confirmation |
 | Implementation authorization | Two independent tracks (backup, restore) with separate prerequisites; no track authorized today | §5.12 (new in Task 05E) | **NOT AUTHORIZED — owner decision required per track** |
+| Synthetic-data authorization boundary | Four levels: L1 synthetic-only development, L2 controlled validation on a disposable synthetic database, L3 real metadata backup, L4 production-capable operation; L1 and L2 need no encryption decision and neither authorizes real data | §5.2, §5.12.1 (new in Task 05G) | **REQUIRES OWNER APPROVAL — no level authorized** |
 
 No decision is marked APPROVED. All are proposals.
 
@@ -1278,8 +1344,10 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
     mechanism before it leaves the approved protected temporary location. An unencrypted
     completed artifact is never written outside that location. If the approved mechanism is
     unavailable or fails, the backup fails closed (exit 5): there is no fallback to an
-    unencrypted artifact. No artifact is described as protected or encrypted until encryption
-    has actually been applied and verified.
+    unencrypted artifact. The final encrypted artifact is then verified with the approved
+    verification procedure, and a verification failure also fails closed (exit 6). No artifact
+    is described as protected or encrypted until encryption has been applied **and** verified.
+    §7.4 fixes the whole order.
   - **If Option B is selected:** the tool may write an unencrypted artifact, but only to a local
     destination the owner has approved as restricted, and only after the owner records written
     acceptance before any non-synthetic data is used. The manifest records `encrypted: false` for
@@ -1287,16 +1355,20 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
     at rest. Offsite, removable-media, cloud and network-share storage stay prohibited.
   - **If neither option is selected:** the decision is unresolved, the tool assumes neither
     policy, and no real application metadata backup is authorized (§5.2, §5.12). A separate
-    synthetic-data authorization is not permission to back up real data.
+    synthetic-data authorization is not permission to back up real data, and levels L1 and L2
+    retain no artifact (§5.12.1).
   - This design names no encryption library, command, dependency or key-management mechanism.
     Option A needs the separate owner decision in §15 item 2.
 - **Temporary-file handling:** dump into a staging subdirectory that this run creates inside
   the destination, then promote the artifact into place after verification. Promotion fails
   rather than overwrites when the final name exists. On interruption only this run's files are
   removed, and no partial artifact is reported as complete (§5.11.5–§5.11.7).
-- **Artifact integrity checks:** after `pg_dump` exits 0, run a verification step
-  (`pg_restore --list` for custom format, or file checks) and compute SHA-256 of every
-  artifact. Write the manifest only after verification succeeds.
+- **Artifact integrity checks:** after `pg_dump` exits 0, validate the archive **before** any
+  encryption step (`pg_restore --list` for custom format, or the file checks for the chosen
+  format). Under Option A the plaintext validation, the encryption, the verification, the hash
+  and the manifest follow the fixed order of §7.4. Under Option B the SHA-256 and size of the
+  retained artifact are computed before the manifest is written. The manifest is written only
+  after the checks for the policy in force succeed.
 - **Metadata manifest:** JSON file recording server version, client version, timestamp (UTC),
   schema version (queried read-only from the database), database name, host/port (sanitized),
   artifact list with sizes and SHA-256, format, and the encryption record of §7.3. The
@@ -1321,7 +1393,7 @@ contract, and the owner may change them together with the policy decision (§15 
 | `encryption_policy` | `"A"` or `"B"` | only after the owner records that decision; absent while it is unresolved |
 | `encrypted` | `true` or `false` — what was **applied** to this artifact | only when a policy is selected; never a fixed initial-version value |
 | `encryption_mechanism` | the owner-approved mechanism identifier, for example a tool name and version string | only under Option A, and only for an approved mechanism |
-| `encryption_verified` | `true` only after the approved verification step passed | only under Option A, where the approved design requires a verification step |
+| `encryption_verified` | `true` only after the approved verification step passed; `true` for every promoted Option A artifact, which never carries `false` or a missing value | after step 4 of §7.4, before the manifest is written |
 
 Rules:
 
@@ -1336,11 +1408,62 @@ Rules:
   and is not part of this design.
 - **Fail closed.** Under Option A, if the manifest cannot state that encryption was applied and
   verified to this artifact, the backup is not reported as complete (exit 5 for a mechanism
-  failure, exit 6 for a manifest or integrity mismatch) and the manifest is not written
-  (§5.11.7).
+  failure, exit 6 for a verification, manifest or integrity failure) and the manifest is not
+  written (§5.11.7, §7.4).
+- **The hash describes the retained artifact.** Every SHA-256 and byte size in the manifest
+  describes the artifact that is promoted and kept, not a plaintext or intermediate file
+  (§7.4).
 - **A record is not proof.** The restore tool compares the record with the policy the
   implementation is configured for and refuses a mismatch (exit 6). It never treats
   `encrypted: true` as evidence that an artifact is protected (§8.2).
+
+### 7.4 Option A ordered backup sequence (Task 05G — proposed, not implemented)
+
+This subsection applies **only if the owner selects Option A**. It fixes the order that §7.2
+leaves open. Every step is a proposal: the mechanism, the verification procedure and the
+protected location are owner decisions (§15 items 1 and 2).
+
+| Step | Action | Location | Result if it fails |
+|---|---|---|---|
+| 1 | Create the dump with `pg_dump`, in the format chosen in §7.2 | the protected temporary location created for this run | exit 5; no manifest; this run's files removed |
+| 2 | Validate the **plaintext** archive (`pg_restore --list`, or the file checks for the chosen format) | the same protected location; the archive does not move | exit 6; no encryption attempt; this run's files removed |
+| 3 | Encrypt the validated archive with the owner-approved mechanism | input and output both inside the protected location | exit 5; no promotion; the plaintext is removed |
+| 4 | Verify the **final encrypted artifact** with the owner-approved verification procedure | the protected location | exit 6; no promotion; nothing is reported as complete |
+| 5 | Compute SHA-256 and byte size of that same encrypted artifact | the protected location | exit 6; no manifest |
+| 6 | Write the manifest with the §7.3 record, then read it back and re-check it against the artifact | the protected location | exit 6; no promotion |
+| 7 | Remove the plaintext archive, then promote the encrypted artifact and the manifest into the final immutable location | final destination; atomic; fails rather than overwrites (§5.11) | exit 9 if plaintext removal fails; exit 2 if the final name exists |
+
+Answers to the review questions:
+
+- **Is plaintext archive validation performed before encryption?** Yes. Step 2 runs on the
+  plaintext archive, inside the protected temporary location, before step 3.
+- **Is the final encrypted artifact verified after encryption?** Yes. Step 4 verifies the
+  encrypted output, not the plaintext input.
+- **Does the manifest SHA-256 refer to the final encrypted artifact?** Yes. Step 5 hashes the
+  artifact that step 7 promotes, and the manifest records that hash and that size. The manifest
+  holds no hash of a plaintext or intermediate file.
+- **Must `encryption_verified` be true for every successful Option A backup?** Yes. A promoted
+  Option A artifact always carries `encryption_verified: true`; `false` and an absent value are
+  both refusals for a promoted artifact (§7.3).
+- **What happens if encryption succeeds but verification fails?** The run fails closed with exit
+  6. No manifest is written, nothing is promoted, the plaintext is removed, and the run is
+  reported as a failure rather than an unverified backup. There is no unencrypted fallback.
+- **Can an incomplete or unverified artifact be promoted or reported as a completed backup?**
+  No. Only step 7 promotes, and it runs only after steps 2–6 succeeded. A staging directory
+  from an interrupted run is refused and reported, never adopted (§5.11.6).
+
+Additional rules:
+
+- **Plaintext never leaves the protected location.** Steps 1–6 all run inside it. The plaintext
+  is removed in step 7, and a removal failure is exit 9 with the path reported (never the
+  contents).
+- **Nothing is claimed before verification.** No log line, manifest field, JSON summary or
+  operator message describes the artifact as encrypted or protected until step 4 passed.
+- **The sequence does not vary at run time.** No option, environment variable or fallback skips
+  a step or reorders steps 2–7.
+- **Status:** `NOT IMPLEMENTED` and `NOT TESTED`. The verification procedure is part of §15
+  item 2; if the owner cannot approve one, Option A stays incomplete and no backup under it is
+  reported as successful.
 
 The design prevents accidental backup of an unintended database by requiring an explicit DSN
 (no default) and by recording and displaying the sanitized target before dumping. It prevents
@@ -1378,8 +1501,9 @@ or approves an allowlist entry.
   exists, is non-empty, and matches its recorded SHA-256. Refuse on any mismatch (exit 6). The
   encryption record (§7.3) is compared with the policy this implementation is configured for. A
   mismatch, a missing record where the selected policy requires one, or an artifact recorded as
-  unencrypted under Option A is refused (exit 6). The record is never treated as proof that the
-  artifact is protected.
+  unencrypted under Option A is refused (exit 6). A promoted Option A artifact whose record is
+  missing or shows `encryption_verified: false` is also refused (exit 6). The record is never
+  treated as proof that the artifact is protected.
 - **PostgreSQL version compatibility checks:** compare the manifest's server major version
   with the target server's major version; refuse on mismatch (exit 7).
 - **Explicit target identification:** the target comes from
@@ -1477,8 +1601,9 @@ or approves an allowlist entry.
   proven by a test before any protection is claimed (§NFR-6, §5.2). POSIX behaviour is
   `NOT VERIFIED`.
 - **Encryption:** no claim is made. Under Option A nothing may leave the protected location
-  unencrypted; under Option B the unencrypted limitation must be owner-accepted and stated in
-  the documentation (§5.2). While neither option is selected, the tool assumes neither policy,
+  unencrypted, the fixed order of §7.4 applies, and an encryption or verification failure fails
+  closed; under Option B the unencrypted limitation must be owner-accepted and stated in the
+  documentation (§5.2). While neither option is selected, the tool assumes neither policy,
   writes no manifest encryption record, and describes no artifact as protected (§7.2, §7.3).
 - **Allowlist integrity:** the tool applies every check in §5.9.2 before it connects: file
   type, resolved path, strict content, no duplicates, no protected identity, and the permission
@@ -1527,7 +1652,9 @@ Validation levels (distinct; archive listing is **not** proof of restoration):
 
 1. **Artifact existence:** expected files exist and are non-empty.
 2. **Integrity validation:** SHA-256 of every artifact matches the manifest.
-3. **Archive validation:** `pg_restore --list` (or equivalent) succeeds against the dump.
+3. **Archive validation:** `pg_restore --list` (or equivalent) succeeds against the dump. Under
+   Option A this runs on the plaintext archive inside the protected location, before encryption,
+   and the encrypted artifact is verified separately afterwards (§7.4).
 4. **Restore validation:** dump restores successfully into an isolated disposable database.
 5. **Application validation:** restored database passes schema, migration and connectivity
    checks.
@@ -1553,11 +1680,11 @@ Stable across both tools:
 |---|---|
 | 0 | Success |
 | 1 | Unexpected internal error |
-| 2 | Invalid arguments / configuration refusal (missing DSN, unsafe or unapproved target, ambiguous identity, ambiguous credential mode, unsupported or any present SSL client-key material, restore isolation not established, target not on allowlist, allowlist integrity or ownership failure, allowlist changed during the run, non-empty backup destination, confirmation mismatch, missing executable, unverifiable permission control) |
+| 2 | Invalid arguments / configuration refusal (missing DSN, unsafe or unapproved target, ambiguous identity, ambiguous credential mode, unsupported or any present SSL client-key material, restore isolation not established, target not on allowlist, allowlist integrity or ownership failure, allowlist changed during the run, a backup or restore that the recorded authorization level does not permit (§5.12.1), non-empty backup destination, confirmation mismatch, missing executable, unverifiable permission control) |
 | 3 | Contention (advisory lock held, or another backend connected to the restore target) |
 | 4 | Database unavailable / connection or authentication failure |
-| 5 | Backup or restore operation failure |
-| 6 | Integrity / manifest failure |
+| 5 | Backup or restore operation failure (includes an encryption mechanism failure under Option A, §7.4) |
+| 6 | Integrity / manifest failure (includes a plaintext archive validation failure or an encrypted-artifact verification failure, §7.4) |
 | 7 | Version incompatibility |
 | 8 | Post-restore validation failure |
 | 9 | Unconfirmed outcome (e.g. interrupted, cleanup failed, target state uncertain) |
@@ -1640,6 +1767,17 @@ success or warning code.
   not appear as a default, and a real-data backup is refused as not authorized.
 - *(05F)* Option A selected and the approved mechanism unavailable or failing → fail closed, no
   completed artifact, no manifest written.
+- *(05G)* Level L1 offline test: no database connection, no artifact written, and no encryption
+  option needed (§5.12.1).
+- *(05G)* Level L2 validation run against a disposable synthetic database, with a recorded owner
+  authorization and a disposable destination that the run removes → the artifact is not
+  retained, and no protection claim is printed. This row is conditional; Task 05G executes no
+  test.
+- *(05G)* Option A order: the plaintext archive is validated before encryption, the manifest
+  SHA-256 and size match the promoted encrypted artifact, and `encryption_verified` is `true`
+  (§7.4). Conditional on the owner's decision.
+- *(05G)* Option A, encryption succeeds but verification fails → exit 6, no manifest, nothing
+  promoted, plaintext removed, and the run is not reported as a completed backup. Conditional.
 
 ### Restore
 
@@ -1701,6 +1839,8 @@ success or warning code.
 - *(05F)* Manifest encryption record disagrees with the configured policy, or records an
   unencrypted artifact under Option A → exit 6, no connection. `encrypted: true` alone is not
   accepted as evidence of protection.
+- *(05G)* Option A artifact whose record is missing or shows `encryption_verified: false` → exit
+  6, no connection (§7.4, §8.2). Conditional on the owner's decision.
 
 ### Integration
 
@@ -1733,9 +1873,10 @@ Existing documentation to be updated (in a future implementation task, not now):
   that name, with a clearly fake placeholder.
 - A dedicated guide, e.g. `docs/POSTGRESQL_BACKUP_RESTORE.md`, covering procedure, allowlist
   location, ownership and change process, confirmation, credential handling, retention,
-  encryption/key management and the manifest encryption record (§7.3), version compatibility, failure recovery, the empty-target and
-  isolation preconditions, verification, disaster-recovery limitations, and operational
-  responsibilities.
+  encryption/key management and the manifest encryption record (§7.3), the ordered Option A
+  backup sequence and its verification step (§7.4), the authorization levels (§5.12.1), version
+  compatibility, failure recovery, the empty-target and isolation preconditions, verification,
+  disaster-recovery limitations, and operational responsibilities.
 
 `docs/AUDIT_JOURNAL_DESIGN.md` is updated only if directly relevant (it is not expected to
 be).
@@ -1747,8 +1888,8 @@ be).
   is authorized until isolation is approved and validated (§5.10.2), and which Track A and
   Track B stages are authorized (§5.12).
 
-No documentation is modified by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E or Task 05F
-except this document.
+No documentation is modified by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F or
+Task 05G except this document.
 
 ---
 
@@ -1759,6 +1900,14 @@ except this document.
   anyone who can read the destination. Until the owner decides, offsite storage is prohibited.
   The backup design does not preselect Option B: §7.2 and §7.3 follow the selected policy, and
   while no policy is selected no real-data backup is authorized (§5.2, §5.12).
+- **The Option A verification procedure is undecided:** §7.4 requires a verification step before
+  anything is promoted. If the owner cannot approve a procedure, no Option A backup can be
+  reported as successful; the sequence is then incomplete, not relaxed.
+- **The synthetic-data boundary is a policy label, not a data check:** levels L1 and L2 rely on
+  the owner's recorded authorization and on an environment whose `ATTENDANCE_DATABASE_URL` names
+  a disposable synthetic database. The tools cannot prove that a database holds only synthetic
+  data, so an operator who points an L2 run at the application database defeats the boundary.
+  Level L3 and the encryption decision are the only real-data authority (§5.12.1).
 - **Windows permission control is unverified:** no evidence in this repository shows that a
   restrictive Windows ACL can be applied and verified. The tool must refuse rather than assume
   it.
@@ -1795,9 +1944,10 @@ except this document.
   separate measures; none is a safety claim, and a session that connects later is not detected.
   Real-target restore stays PRODUCTION USE NOT AUTHORIZED until the owner approves an isolation
   approach and controlled testing validates it (§5.10.2, §5.12).
-- **Neither implementation track is authorized:** backup and restore are governed separately
-  (§5.12). No owner decision is recorded, so no stage may start, and synthetic-data backup work
-  would not unlock restore work.
+- **Neither implementation track and no authorization level is authorized:** backup and restore
+  are governed separately (§5.12), and synthetic work is separated from real-data work by levels
+  L1–L4 (§5.12.1). No owner decision is recorded, so no stage and no level may start, and
+  synthetic-data backup work would not unlock restore work.
 - **Empty-target definition is a proposal:** the allowed object set in §5.10.1 must be
   confirmed against a real freshly created PostgreSQL 18 database in the implementation task.
   A catalog difference would make the tool refuse a legitimate target rather than damage one,
@@ -1824,14 +1974,16 @@ except this document.
 ## 15. Unresolved owner decisions
 
 All items in §6 remain unresolved. No item is approved, and silence is not approval.
-Implementation follows the two independent tracks in §5.12: backup work needs items 1, 5 and 17
-first (item 2 as well if Option A is chosen), and restore work needs every item that track
-lists. In particular:
+Implementation follows the two independent tracks in §5.12 and the four levels in §5.12.1:
+backup work at level L1 needs items 5 and 17 only and no encryption decision; level L2 needs a
+recorded owner authorization for the validation run, not an encryption decision; level L3 needs
+item 1, plus item 2 under Option A; level L4 adds items 7–11. Restore work needs every item that
+track lists. In particular:
 
 1. **Encryption:** Option A (mandatory) or Option B (deferred with written acceptance)?
-2. **Encryption mechanism and dependency** (only if Option A), including key storage, access,
-   recovery, rotation, separation from artifacts, and the manifest field set that records it
-   (§7.3).
+2. **Encryption mechanism, dependency and verification procedure** (only if Option A),
+   including key storage, access, recovery, rotation, separation from artifacts, the verification
+   procedure that step 4 of §7.4 uses, and the manifest field set that records it (§7.3).
 3. **Allowlist mechanism:** approve the owner-controlled disposable-target allowlist as the
    authorization gate, and approve its file format and location.
 4. **Target source name:** approve `ATTENDANCE_RESTORE_TARGET_DATABASE_URL`, or choose a target
@@ -1872,9 +2024,10 @@ lists. In particular:
     with established, testable behaviour, or confirm that no deployment uses a client
     certificate at all. Accepting a key because no encryption marker was found is not an option
     this design offers.
-19. **Implementation authorization per track** (Task 05E): record which Track A stage and
-    which Track B stage, if any, are authorized, using the labels in §5.12. Track A work does
-    not authorize Track B.
+19. **Implementation authorization per track and per level** (Task 05E; extended in Task 05G):
+    record which Track A stage and which Track B stage, if any, are authorized, using the labels
+    in §5.12 and the levels in §5.12.1. Track A work does not authorize Track B, and level L1 or
+    L2 does not authorize a real-data backup.
 
 ---
 
@@ -1885,12 +2038,15 @@ does not unlock a Track B step.
 
 **Track A — backup CLI**
 
-1. Owner records the Track A stage that is authorized and resolves §15 items 1, 5 and 17 (item
-   2 as well if Option A is chosen).
+1. Owner records the Track A stage and level that are authorized (§5.12.1). Levels L1 and L2
+   need §15 items 5 and 17 only; level L3 needs item 1 as well, and item 2 (mechanism and
+   verification procedure) when Option A is chosen.
 2. Implement `tools/db_backup.py` per §7 and §5.8, with all client-key material refused per
-   §5.8.10 and the manifest encryption record of §7.3 filled only from the policy the owner
-   selected.
-3. Add offline unit tests and opt-in integration tests for the backup path per §12.
+   §5.8.10, the ordered Option A sequence of §7.4, and the manifest encryption record of §7.3
+   filled only from the policy the owner selected.
+3. Add offline unit tests at level L1 and, only after a recorded L2 authorization, run
+   controlled validation against a disposable synthetic database with a disposable destination
+   that the run removes; no artifact is retained (§12).
 4. Owner resolves items 7, 8, 9, 10 and 11 before any backup is represented as
    production-capable.
 
@@ -1917,11 +2073,11 @@ does not unlock a Track B step.
     key path resolution, refusal of `sslkey`, `sslcert` and `sslpassword`, and the no-console
     failure behaviour.
 
-No step is executed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E or Task 05F.
+No step is executed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F or Task 05G.
 
 ---
 
-## 17. Correction history (Task 05A to Task 05F)
+## 17. Correction history (Task 05A to Task 05G)
 
 Task 05A is a documentation-only correction. It changes no code, no test, no ledger, and no
 other document.
@@ -2029,18 +2185,39 @@ offsite prohibition, version policy, dump scope, role/grant policy, empty-target
 immutable completed artifacts, the Windows and POSIX `NOT VERIFIED` statements, and the R-07
 status. Neither Option A nor Option B is selected.
 
+### Correction history (Task 05G)
+
+Task 05G is documentation-only. It keeps every Task 05A to Task 05F correction and changes no
+code, test, ledger or other document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **A — Synthetic-data authorization boundary** | §1, §4.1 (FR-25, new FR-28 reference), §5 table, §5.2, §5.12 (new §5.12.1, Track A stages A1a and A1b, Track B level annotations), §6, §14, §15 (intro, item 19), §16, §18 | §5.2 allowed separately authorized synthetic-data development while Track A stage A1 required the encryption decision. The four levels L1–L4 now separate synthetic-only development, controlled synthetic validation, real metadata backup and production use, and no level is authorized |
+| **B — Option A ordered sequence** | §1, §4.1 (FR-15, new FR-28), §5 table, §5.2, §5.6, §5.11, §6, §7.2, §7.3, new §7.4, §8.2, §9, §10, §11, §12, §13, §14, §15 item 2, §16, §18 | The order of archive validation, encryption, hashing, manifest and promotion was not fixed, and `encryption_verified` was conditional although a successful Option A backup needs verified encryption. §7.4 fixes the seven steps, answers the six review questions, and makes a verification failure fail closed |
+| **C — Current-revision wording** | §13, §16, §17 title, §18, Final verification | §18 still stated that the design was internally consistent "after Task 05E". The current-revision statements now name Task 05G; the Task 05E and Task 05F history entries are unchanged |
+| Consistency audit | Whole document | Reconciled every synthetic-only, controlled validation, level, Track A stage, Option A, Option B, plaintext, protected location, encryption verification, `encryption_verified`, artifact hash and size, manifest, promotion, incomplete artifact, `NOT AUTHORIZED`, `PRODUCTION USE NOT AUTHORIZED`, `R-07` and revision-reference occurrence |
+
+Unchanged by Task 05G: the client-key refusal policy, the SSL credential separation, the
+password-file proposal, the child-environment allowlist, the restore allowlist and isolation
+positions, the seven-gate restore sequence, retention, scheduling, offsite prohibition, version
+policy, dump scope, role/grant policy, empty-target-only restore, immutable completed artifacts,
+the Windows and POSIX `NOT VERIFIED` statements, and the R-07 status. Neither Option A nor
+Option B is selected.
+
 ---
 
 ## 18. Recommendation
 
 **NEEDS OWNER DECISIONS. NO IMPLEMENTATION TRACK IS AUTHORIZED.**
 
-The design is internally consistent after Task 05E, and the remaining gaps are owner decisions
-and evidence gaps, not contradictions. The two tracks in §5.12 replace the earlier single
-"implementation must not begin" rule:
+The design is internally consistent after Task 05G, and the remaining gaps are owner decisions
+and evidence gaps, not contradictions. The two tracks in §5.12 and the four levels in §5.12.1
+replace the earlier single "implementation must not begin" rule:
 
-- **Track A (backup):** NOT AUTHORIZED. The owner must first confirm items 1, 5 and 17 (item 2
-  as well if Option A is chosen) and record the stage. Later stages need items 7–11. No stage is
+- **Track A (backup):** NOT AUTHORIZED at every stage. Level L1 (synthetic-only development)
+  needs items 5 and 17 only and no encryption decision. Level L2 (controlled validation on a
+  disposable synthetic database) needs its own recorded owner authorization. Level L3 needs
+  item 1, plus item 2 under Option A. Levels L3 and L4 need items 7–11. No stage is
   production-ready until validation evidence and owner acceptance exist.
 - **Track B (restore):** NOT AUTHORIZED. Every prerequisite in §5.12 applies. Real-target
   restore is PRODUCTION USE NOT AUTHORIZED until the isolation approach (item 13) is approved
@@ -2051,21 +2228,32 @@ Nothing in this design permits a client key: `sslpassword`, `sslkey`, `sslcert` 
 file is a refusal, because no available check can establish that a key cannot ask for a
 passphrase (item 18).
 
+Synthetic-data work and real-data work have separate boundaries (§5.12.1). Coding and offline
+tests on synthetic data need no encryption option, and a controlled validation run on a
+disposable synthetic database needs its own recorded authorization. Neither level permits real
+application metadata, employee information, credentials, a production database or a retained
+backup artifact, and neither authorizes a real-data backup.
+
 The encryption policy is still unresolved, so the backup design now states its encryption
 behaviour conditionally (§7.2, §7.3): under Option A every artifact is encrypted with an approved
 mechanism and a failure fails closed; under Option B an unencrypted artifact is permitted only at
 an owner-approved restricted destination after written acceptance; while neither option is
-selected, no real-data backup is authorized and the manifest records no encryption policy. Task
-05F selects neither option and grants no authorization.
+selected, no real-data backup is authorized and the manifest records no encryption policy. Under
+Option A the order is fixed (§7.4): plaintext archive validation, encryption, verification of the
+encrypted artifact, hash and size of that same retained artifact, manifest, then promotion. A
+verification failure fails closed, and a promoted artifact always records
+`encryption_verified: true`. Task 05G selects neither option and grants no authorization.
 
 R-07 remains OPEN. No implementation, test, database operation, or documentation change outside
-this file was performed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E or Task 05F.
+this file was performed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F or
+Task 05G.
 
 ---
 
 ## Final verification
 
-- Document re-read: yes, after the Task 05B, Task 05C, Task 05D, Task 05E and Task 05F edits.
+- Document re-read: yes, after the Task 05B, Task 05C, Task 05D, Task 05E, Task 05F and Task 05G
+  edits.
 - The password file is never described as supplying `sslpassword`; that case is a refusal.
 - A run without a tool-supplied password is described as "no tool-supplied password", never as
   a passwordless or safe connection.
@@ -2080,6 +2268,16 @@ this file was performed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E or T
   are refusals, and an absent encryption marker is never treated as proof of an unencrypted key.
 - Backup and restore authorization are separate tracks (§5.12), no track is authorized, and no
   unresolved owner decision is recorded as approved.
+- The synthetic-data boundary is stated once (§5.12.1) and used consistently in §5.2, §5.12,
+  §6, §15, §16 and §18: L1 and L2 need no encryption decision, neither authorizes real data or a
+  retained artifact, and no level is authorized.
+- Under Option A the order is fixed (§7.4): plaintext archive validation, encryption,
+  verification of the encrypted artifact, SHA-256 and size of the retained artifact, manifest,
+  promotion. A verification failure fails closed with exit 6.
+- `encryption_verified` is `true` for every promoted Option A artifact, and the manifest
+  describes only the artifact that is retained, never a plaintext or intermediate file.
+- Current-revision statements name Task 05G; the Task 05E and Task 05F correction-history entries
+  are unchanged.
 - No real-target restore safety claim appears anywhere; isolation is an open limitation until it
   is approved and validated (§5.10.2).
 - `--no-password` is not described as suppressing an OpenSSL client-key passphrase request.
