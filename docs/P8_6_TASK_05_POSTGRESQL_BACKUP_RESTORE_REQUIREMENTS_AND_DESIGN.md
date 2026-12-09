@@ -4,8 +4,8 @@
 **Task:** P8.6 Task 05 (revised by Task 05A) — PostgreSQL Backup and Restore Requirements and Design
 **Finding under design:** R-07 (Medium) — No PostgreSQL dump/restore tooling
 **Date of design:** 2026-12-08
-**Revision:** 2026-12-09 (Task 05G — four authorization levels that separate synthetic-only work from real-data backup, fixed Option A backup sequence, current-revision wording; see §17)
-**Previous revisions:** 2026-12-09 (Task 05F — conditional encryption behavior and manifest encryption record); 2026-12-09 (Task 05E — fail-closed SSL client-key policy, separate backup/restore authorization tracks and restore-isolation safety wording); 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment); 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
+**Revision:** 2026-12-09 (Task 05I — level L1 needs the explicit owner authorization of §15 item 19 and no other item; the L1 status stays `NOT AUTHORIZED`; see §17)
+**Previous revisions:** 2026-12-09 (Task 05G — four authorization levels that separate synthetic-only work from real-data backup, fixed Option A backup sequence, current-revision wording); 2026-12-09 (Task 05F — conditional encryption behavior and manifest encryption record); 2026-12-09 (Task 05E — fail-closed SSL client-key policy, separate backup/restore authorization tracks and restore-isolation safety wording); 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment); 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
 **Document path:** `docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md`
 
 This document is a requirements and technical design. It does not implement `tools/db_backup.py`
@@ -54,11 +54,25 @@ stage A1 required the encryption decision; the order of archive validation, encr
 and promotion in §7.2 was not fixed, and `encryption_verified` was conditional although a
 successful Option A backup needs verified encryption; and §18 still described the document as
 consistent after Task 05E. §5.12.1 now defines four authorization levels, §7.4 fixes the ordered
-Option A sequence, and the current-revision statements name Task 05G.
+Option A sequence, and the current-revision statements name Task 05G. Task 05H corrects three
+further review findings: §7.4 wrote and re-checked the manifest before plaintext cleanup and
+promotion while §7.2, §5.11.7 and §9 said a failure never writes a manifest; "promote the
+artifact and the manifest atomically" named no atomicity boundary; and level L1 still required
+the credential and child-environment decisions although an offline stage starts no subprocess and
+handles no secret. §7.5 now defines the staged, published and abandoned manifest states, the
+failure behaviour of all nine sequence stages and one directory-level publication operation with
+its preconditions and limits; §5.12.2 states that L1 needs only the owner authorization of §15
+item 19, and the current-revision statements name Task 05H. Task 05I corrects one further review
+finding: §5.12.2, the Track A table, §6, §15 and §18 said that L1 needs "no §15 item", which read
+as if stage A1a were authorized by itself. L1 now needs the explicit owner authorization recorded
+under §15 item 19 and no other item, its status stays `NOT AUTHORIZED`, and no level, stage or
+encryption decision is granted.
 
 **Recommendation: NEEDS OWNER DECISIONS.** No authorization level and no implementation track
-is authorized today (§5.12.1). The design is implementation-ready only per track, once the owner confirms the policy
-defaults in §6 and resolves the items in §15 that the track names.
+is authorized today (§5.12.1). Level L1 needs the owner's explicit authorization recorded under
+§15 item 19 and no other item (§5.12.2); it is not authorized today either. The design is
+implementation-ready only per track, once the owner confirms the policy defaults in §6 and
+resolves the items in §15 that the track names.
 
 ---
 
@@ -218,6 +232,19 @@ Task 04 report: `docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.m
   and the manifest into the final immutable location (§7.4). An artifact is reported as a
   completed backup only when every step succeeded, the manifest hashes the artifact that is
   retained, and `encryption_verified` is `true` for every promoted Option A artifact.
+- **FR-29** *(Task 05H)* A manifest exists in exactly three states: **staged** (inside this run's
+  staging directory, never evidence of a backup), **published** (inside the final backup
+  directory, after the publication of FR-30 succeeded) and **abandoned** (left in a staging
+  directory of a failed or interrupted run, read by nothing). A manifest is evidence of a
+  completed backup only when it is published together with the artifact it lists, and no staged
+  or abandoned manifest may be presented, logged or reported as a completed backup (§7.5.1).
+- **FR-30** *(Task 05H)* A backup is published by one directory-level operation: the staging
+  directory that holds the verified final artifact and the staged manifest is renamed to the
+  destination path, which must not exist and must be on the same filesystem or volume. A run
+  whose publication fails or whose outcome is uncertain is not reported as a completed backup,
+  is not retried and is not deleted by the tool. Restore accepts a directory as a backup only
+  when the manifest and every artifact it lists are present with matching size and SHA-256, and
+  refuses a staging directory (§7.5.2, §7.5.4, §8.2).
 
 ### 4.2 Non-functional requirements
 
@@ -255,7 +282,9 @@ Each row is a **proposed default** requiring owner confirmation. Nothing here is
 | Credential handling | Restricted temporary libpq password file for the database password only; the secret comes from the original source, never from a masked DSN; no secrets in `argv` (§5.8) | `src/db.py` masks passwords; existing CLIs take no DSN argument | **REQUIRES OWNER APPROVAL — mechanism does not exist today** |
 | SSL client keys | **All client-key material refused** in the initial version: `sslpassword` (empty or not), `sslkey` or `sslcert` set, or an unset `sslkey` that resolves to an existing default key file; an absent encryption marker is never accepted as proof (§5.8.10) | `src/db.py` masks `sslpassword`; no preflight check can establish that a key cannot ask for a passphrase | **REQUIRES OWNER DECISION — refusal policy proposed, no mechanism** |
 | Implementation authorization | Two independent tracks (backup, restore) with separate prerequisites; no track authorized today (§5.12) | Task 05E consistency correction | **NOT AUTHORIZED — owner decision required per track** |
-| Authorization levels | Four levels: L1 synthetic-only development, L2 controlled validation on a disposable synthetic database, L3 real metadata backup, L4 production-capable operation; L1 and L2 need no encryption decision and neither authorizes real data (§5.12.1) | Safety requirement (new in Task 05G) | **NOT AUTHORIZED — no level applied** |
+| Authorization levels | Four levels: L1 synthetic-only development, L2 controlled validation on a disposable synthetic database, L3 real metadata backup, L4 production-capable operation; L1 and L2 need no encryption decision and neither authorizes real data (§5.12.1); L1 needs the owner authorization of §15 item 19 and no other item (§5.12.2) | Safety requirement (new in Task 05G; L1 prerequisites in Task 05H; authorization requirement clarified in Task 05I) | **NOT AUTHORIZED — no level applied, and the L1 authorization is not recorded** |
+| Manifest lifecycle | A manifest is staged, published or abandoned; it is evidence of a completed backup only after publication with its artifact (§7.5.1) | Safety requirement (new in Task 05H) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
+| Backup publication boundary | One directory-level rename of a verified staging directory; the destination must not exist; the same filesystem or volume is required; durability, cleanup success and recovery from an ambiguous outcome are not claimed (§7.5.2) | Safety requirement (new in Task 05H) | **REQUIRES OWNER APPROVAL — platform rename behaviour NOT VERIFIED** |
 | Allowlist read integrity | One read from one pinned handle, then a path identity and metadata recheck; no claim that a single hash or read detects every concurrent modification (§5.9.2 check 10, §5.9.5) | Safety requirement (new in Task 05C, aligned in Task 05D) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
 
 ### 5.1 Retention (proposed)
@@ -297,7 +326,9 @@ choose one. **This document selects neither.**
 - The order is fixed (§7.4): dump into the protected temporary location, validate the plaintext
   archive there, encrypt, verify the encrypted artifact, hash and size the retained artifact,
   write and verify the manifest, then promote into the immutable location. Plaintext never
-  leaves the protected location, and a verification failure fails closed.
+  leaves the protected location, and a verification failure fails closed. The manifest written
+  in that sequence is staged until it is published with its artifact, and no staged manifest is
+  evidence of a completed backup (§7.5.1).
 - Until the mechanism is implemented **and** tested, the tooling makes no encryption claim and
   the artifact is not considered protected.
 - Option A blocks the initial implementation until the dependency or external tool is
@@ -1148,20 +1179,26 @@ and a collision is rejected. Both rules cannot hold. The corrected policy:
 2. An existing artifact is **never overwritten, replaced or merged**. There is no
    `--overwrite` and no `--force`, and no environment variable permits writing into a
    non-empty destination.
-3. `--destination` must be absent or empty when the backup starts. A non-empty destination is
-   refused (exit 2) and nothing inside it is touched.
+3. `--destination` must be absent when the backup starts. An existing path is refused (exit 2)
+   whatever it holds — an empty directory, a completed backup, a staging directory from an
+   earlier run — and nothing inside it is touched. Publication creates the destination
+   (§7.5.2).
 4. Unique names are the supported way to keep several backups: one directory per backup,
    named by the operator or by a documented timestamp scheme, for example
    `backups/attendance-2026-12-09T101500Z/`.
-5. The tool writes into a staging subdirectory it creates for this run (for example
-   `.incomplete-<random>` inside the destination) and promotes the artifact into place only
-   after verification — under Option A only after every step of §7.4 succeeded. Promotion fails
-   rather than overwrites when the final name exists.
+5. The tool writes into a staging directory it creates for this run — a sibling of the
+   destination in the destination's parent directory, for example `.incomplete-<random>` — and
+   publishes it with one directory-level rename, only after verification — under Option A only
+   after every step of §7.4 succeeded (§7.5.2). Publication fails rather than overwrites when the
+   destination path exists, and the staging directory is never on a different volume.
 6. A staging directory left by a **previous, interrupted** run is never adopted, deleted or
    reused: the tool refuses (exit 2) and reports its path so the operator can inspect and
    delete it deliberately.
-7. On its own failure the tool removes only the files it created in this run and never writes
-   a manifest, so an incomplete backup is never mistaken for a complete one.
+7. On its own failure the tool removes only the files it created in this run and never publishes
+   a manifest. A manifest may exist inside this run's staging directory, but a published
+   manifest exists only after a successful publication, so an incomplete backup is never
+   mistaken for a complete one, and a cleanup failure is reported rather than hidden (§7.5.1,
+   §7.5.3).
 8. A future overwrite capability, if the owner wants one, is a separate owner decision
    (§15 item 14) and is not part of this design.
 
@@ -1209,15 +1246,82 @@ Rules:
   written outside a protected temporary location must be encrypted, so no artifact from L1 or L2
   is retained. Under Option B a retained artifact needs the recorded written acceptance. While
   neither option is selected, L1 and L2 artifacts are destroyed at the end of the run.
+- **L1 is not automatically authorized.** Level L1 needs its own explicit owner authorization
+  recorded under §15 item 19. It needs no other item in §15, no encryption decision and no
+  further approval. That is all the phrase "L1 needs no §15 item" means: no additional
+  prerequisite beyond the item 19 authorization. It never means that L1 is authorized, that
+  publishing this document is approval, or that silence is consent (§5.12.2).
+- **An L1 authorization unlocks only L1.** A recorded A1a/L1 authorization does not authorize
+  stage A1b, level L2, L3 or L4, and it does not authorize any Track B stage. Every later stage
+  needs its own recorded authorization (§5.12.2, §15 item 19).
 - **The labels are not approvals.** No level is applied without an explicit owner decision
-  (§15 item 19).
+  (§15 item 19). No level is authorized today.
+
+#### 5.12.2 Level L1 authorization and minimum prerequisites (Task 05H; corrected by Task 05I)
+
+**The authorization prerequisite.** Stage A1a at level L1 needs one owner decision: an explicit
+authorization recorded under §15 item 19 that names stage A1a and level L1. It needs no other
+item in §15 and no encryption decision.
+
+**The current status: `NOT AUTHORIZED`.** §15 item 19 records no authorization today, so level L1
+may not start. The wording "L1 needs no §15 item" that Task 05H used is corrected here. It meant
+that L1 needs no prerequisite beyond the item 19 authorization. It never meant that L1 is
+authorized by itself, and it did not mean that publishing or reviewing this design, or silence
+from the owner, is approval.
+
+| L1 requirement | Status |
+|---|---|
+| Explicit owner authorization for stage A1a at level L1, recorded under §15 item 19 | **Required — not recorded today** |
+| Any other §15 item | None |
+| Encryption option (item 1) or encryption mechanism and verification (item 2) | None |
+| Credential mechanism (item 5) and child environment (item 17) | None at L1; both are required at L2 |
+| A recorded per-run authorization naming a disposable instance | None at L1; required at L2 |
+
+Task 05G made §15 items 5 and 17 prerequisites of stage A1a. Item 5 approves the mechanism that
+carries a password to `pg_dump` or `pg_restore`. Item 17 approves the exact variable set a child
+process receives. Both concern a real subprocess and a real secret. An offline stage creates no
+password file for a real credential, starts no subprocess and handles no secret, so neither
+decision gates it. Task 05H therefore removes them from L1 and keeps them at L2 and above.
+
+**What L1 permits — only these activities:**
+
+- Writing the backup module code: argument parsing, path checks, the sanitized-output helpers,
+  the manifest object and the exit-code table.
+- Unit tests with synthetic values, in a temporary directory the test itself creates.
+- Offline assertions on constructed values: an argument vector that is asserted to hold no
+  secret, an environment mapping that is built and inspected, a manifest object that is written
+  to a test directory and parsed back, and a refusal table.
+- A unit test that writes a synthetic placeholder value to a test-owned file to exercise the
+  password-file format or its removal path, provided the value is fixed, no real credential is
+  read, and no subprocess is started. Such a test is not evidence that the mechanism of §5.8.3 is
+  approved, and it does not replace §15 item 5.
+
+**What L1 does not permit — each needs its own recorded authorization:**
+
+- A connection to any PostgreSQL instance, local or remote.
+- A call to `pg_dump`, `pg_restore` or any encryption tool as a subprocess.
+- Creation of a password file, a target file or an allowlist for a run that could reach a
+  database, or with a real value taken from `ATTENDANCE_DATABASE_URL` or a target source.
+- Any artifact or manifest that describes a real database, and any retained artifact at all.
+- Any claim that a mechanism works. Level L1 code is `NOT TESTED` against a real subprocess.
+
+**Why items 5 and 17 move to L2.** L2 is the first level that starts a real subprocess with a
+real credential, so it is the first level where the handoff mechanism and the child environment
+take effect. Stage A1b now names both items. Level L3 keeps item 1 and, under Option A, item 2.
+Level L4 keeps items 7–11. Nothing in L2, L3 or L4 is weakened by this change.
+
+**Track B is unchanged.** Every prerequisite in the Track B table stays a prerequisite of stage
+B1, because a restore writes to a database and every gate is part of the code under test. Level
+L1 in §5.12.1 bounds the data and the artifacts a run may touch; it does not mean that every
+activity labelled L1 is free of owner decisions. An A1a/L1 authorization under §15 item 19 does
+not authorize any Track B stage. No stage and no level is authorized by this task.
 
 #### Track A — backup CLI (`tools/db_backup.py`)
 
 | Stage | Level | Prerequisite decisions | Proposed label today |
 |---|---|---|---|
-| A1a — synthetic-only coding and offline tests, no database connection | L1 | §15 items 5 and 17 | NOT AUTHORIZED |
-| A1b — controlled validation against a disposable synthetic database | L2 | A1a complete, plus a recorded owner authorization for the run, a disposable loopback-only instance, and a disposable destination the run removes | NOT AUTHORIZED |
+| A1a — synthetic-only coding and offline tests, no database connection, no subprocess and no credential | L1 | **§15 item 19 only** — an explicit owner authorization naming stage A1a and level L1; no other item and no encryption decision; the L1 boundaries of §5.12.2 apply | NOT AUTHORIZED |
+| A1b — controlled validation against a disposable synthetic database | L2 | A1a complete, plus §15 items 5 and 17, plus a recorded owner authorization for the run, a disposable loopback-only instance, and a disposable destination the run removes | NOT AUTHORIZED |
 | A2 — handling real application metadata | L3 | A1b complete, plus the encryption decision (item 1) and, if Option A, its mechanism and verification procedure (item 2), plus an owner-approved restricted destination (§5.2) | NOT AUTHORIZED |
 | A3 — a backup represented as production-capable | L4 | A2 complete, plus items 7, 8, 9, 10 and 11, plus host evidence for §5.8.8 | NOT AUTHORIZED |
 | A4 — backup operations production-ready | L4 | A3 complete, plus recorded validation evidence and owner acceptance | NOT AUTHORIZED |
@@ -1251,7 +1355,8 @@ Track A stage unlocks any of them.**
 
 **Nothing in this section authorizes work.** Track A completion does not imply Track B, and no
 level of §5.12.1 unlocks a Track B stage that the table above does not name. No label is applied
-without an explicit owner decision recorded in §15 (item 19).
+without an explicit owner decision recorded in §15 (item 19). A record for stage A1a covers only
+stage A1a; stage A1b and every Track B stage need their own record.
 
 ---
 
@@ -1286,7 +1391,9 @@ without an explicit owner decision recorded in §15 (item 19).
 | Empty-target definition | Enumerated allowed object set (system catalogs, `public` schema with no objects, `plpgsql`) | §5.10.1 (new in Task 05B) | Requires owner confirmation |
 | Completed backup artifacts | Immutable; non-empty destination refused; no overwrite option | §5.11 (new in Task 05B) | Requires owner confirmation |
 | Implementation authorization | Two independent tracks (backup, restore) with separate prerequisites; no track authorized today | §5.12 (new in Task 05E) | **NOT AUTHORIZED — owner decision required per track** |
-| Synthetic-data authorization boundary | Four levels: L1 synthetic-only development, L2 controlled validation on a disposable synthetic database, L3 real metadata backup, L4 production-capable operation; L1 and L2 need no encryption decision and neither authorizes real data | §5.2, §5.12.1 (new in Task 05G) | **REQUIRES OWNER APPROVAL — no level authorized** |
+| Synthetic-data authorization boundary | Four levels: L1 synthetic-only development, L2 controlled validation on a disposable synthetic database, L3 real metadata backup, L4 production-capable operation; L1 and L2 need no encryption decision and neither authorizes real data; L1 needs the §15 item 19 owner authorization and no other item | §5.2, §5.12.1 (new in Task 05G), §5.12.2 (new in Task 05H, authorization rule clarified in Task 05I) | **REQUIRES OWNER APPROVAL — no level authorized; the L1 authorization is not recorded** |
+| Manifest lifecycle | A manifest is staged, published or abandoned; it is evidence of a completed backup only after publication with its artifact, and no field acts as a completion marker | §7.5.1 (new in Task 05H) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
+| Backup publication boundary | One directory-level rename of a verified staging directory on the same volume; the destination must not exist; atomic visibility is a design requirement, while durability, cleanup success and recovery from an ambiguous outcome are not claimed | §7.5.2 (new in Task 05H) | **REQUIRES OWNER APPROVAL — platform rename behaviour `NOT VERIFIED`** |
 
 No decision is marked APPROVED. All are proposals.
 
@@ -1315,10 +1422,11 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
   `src.config.load_settings()`; refuse if unset (exit 2). No default DSN, no `argv` DSN.
 - **Backup destination validation:** the destination must be an explicit, absolute or
   project-relative path; the tool refuses a destination that is empty/unset, resolves to
-  the project root or `DATA_DIR`, or escapes via `..`/symlink (§9). The destination is created
-  if it is absent. An existing **non-empty** destination is refused (exit 2) and nothing in it
-  is modified. A destination that already contains a manifest or a staging directory from an
-  earlier run is refused even when its own entry count looks empty (§5.11.3, §5.11.6).
+  the project root or `DATA_DIR`, or escapes via `..`/symlink (§9). The destination is the
+  directory that publication creates (§7.5.2), so it must not exist at the start: an existing
+  path is refused (exit 2) whatever it holds — an empty directory, a completed backup, a
+  manifest, a staging directory from an earlier run (§5.11.3, §5.11.6). The tool creates nothing
+  at the destination path before publication, and its parent directory must already exist.
 - **Database target validation:** parse the DSN with `src.db.parse_dsn`; record dbname/host/port
   only. Refuse if the DSN is missing, malformed, or ambiguous (exit 2).
 - **PostgreSQL client executable discovery:** locate `pg_dump` on `PATH` (and a configured
@@ -1359,10 +1467,12 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
     retain no artifact (§5.12.1).
   - This design names no encryption library, command, dependency or key-management mechanism.
     Option A needs the separate owner decision in §15 item 2.
-- **Temporary-file handling:** dump into a staging subdirectory that this run creates inside
-  the destination, then promote the artifact into place after verification. Promotion fails
-  rather than overwrites when the final name exists. On interruption only this run's files are
-  removed, and no partial artifact is reported as complete (§5.11.5–§5.11.7).
+- **Temporary-file handling:** dump and encrypt inside a staging directory that this run creates
+  as a sibling of the destination, then publish that directory with one rename after
+  verification (§7.5.2). Publication fails rather than overwrites when the destination exists,
+  and it is not attempted when the staging directory and the destination are on different
+  volumes. On interruption only this run's files are removed, no partial artifact is reported as
+  complete, and a staged manifest is never presented as a backup (§5.11.5–§5.11.7, §7.5.3).
 - **Artifact integrity checks:** after `pg_dump` exits 0, validate the archive **before** any
   encryption step (`pg_restore --list` for custom format, or the file checks for the chosen
   format). Under Option A the plaintext validation, the encryption, the verification, the hash
@@ -1378,9 +1488,11 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
   credentials, DSNs, password-file paths (except an unremoved-file warning), or personal data.
 - **Exit-code contract:** §11.
 - **Failure and interruption behaviour:** on any failure, no artifact is reported as complete;
-  only the files this run created are removed; the manifest is never written; a staging
-  directory from a previous run is left untouched and reported (§5.11.6); the temporary
-  password file is removed, and a removal failure is reported by path without its contents.
+  only the files this run created are removed; no manifest is published, and a staged manifest
+  stays inside this run's staging directory (§7.5.1, §7.5.3); a staging directory from a previous
+  run is left untouched and reported (§5.11.6); the temporary password file is removed, and a
+  removal failure is reported by path without its contents. A cleanup failure is reported with
+  exit 9 and is never described as a success.
 
 ### 7.3 Manifest encryption record (Task 05F — proposed, not an implemented contract)
 
@@ -1430,8 +1542,8 @@ protected location are owner decisions (§15 items 1 and 2).
 | 3 | Encrypt the validated archive with the owner-approved mechanism | input and output both inside the protected location | exit 5; no promotion; the plaintext is removed |
 | 4 | Verify the **final encrypted artifact** with the owner-approved verification procedure | the protected location | exit 6; no promotion; nothing is reported as complete |
 | 5 | Compute SHA-256 and byte size of that same encrypted artifact | the protected location | exit 6; no manifest |
-| 6 | Write the manifest with the §7.3 record, then read it back and re-check it against the artifact | the protected location | exit 6; no promotion |
-| 7 | Remove the plaintext archive, then promote the encrypted artifact and the manifest into the final immutable location | final destination; atomic; fails rather than overwrites (§5.11) | exit 9 if plaintext removal fails; exit 2 if the final name exists |
+| 6 | Write the **staged** manifest with the §7.3 record, then read it back and re-check it against the artifact (a staged manifest is not evidence, §7.5.1) | the protected location | exit 6; no publication; the staged manifest is removed with this run's staging data |
+| 7 | Remove the plaintext archive, then publish the staging directory with one directory-level rename, so the encrypted artifact and the staged manifest become the completed backup together (§7.5.2) | staging directory renamed to the destination; fails rather than overwrites (§5.11) | exit 9 if plaintext removal fails; exit 2 if the destination exists; exit 9 if the publication outcome is uncertain |
 
 Answers to the review questions:
 
@@ -1449,8 +1561,11 @@ Answers to the review questions:
   6. No manifest is written, nothing is promoted, the plaintext is removed, and the run is
   reported as a failure rather than an unverified backup. There is no unencrypted fallback.
 - **Can an incomplete or unverified artifact be promoted or reported as a completed backup?**
-  No. Only step 7 promotes, and it runs only after steps 2–6 succeeded. A staging directory
+  No. Only step 7 publishes, and it runs only after steps 2–6 succeeded. A staging directory
   from an interrupted run is refused and reported, never adopted (§5.11.6).
+- **Is the manifest written at step 6 a completed backup?** No. It is a staged manifest. It
+  becomes evidence only when step 7 publishes it together with the artifact it lists, and a
+  failure at step 6, 7 or 8 leaves no published manifest (§7.5.1, §7.5.3).
 
 Additional rules:
 
@@ -1461,14 +1576,146 @@ Additional rules:
   operator message describes the artifact as encrypted or protected until step 4 passed.
 - **The sequence does not vary at run time.** No option, environment variable or fallback skips
   a step or reorders steps 2–7.
+- **The protected location is the staging directory of §7.5.1.** Under Option A it must also meet
+  the owner's protection requirement (§5.2), and it holds the plaintext archive in progress and
+  the staged manifest until publication.
 - **Status:** `NOT IMPLEMENTED` and `NOT TESTED`. The verification procedure is part of §15
   item 2; if the owner cannot approve one, Option A stays incomplete and no backup under it is
   reported as successful.
 
+### 7.5 Manifest lifecycle, failure atomicity and publication boundary (Task 05H — proposed, not implemented)
+
+Task 05G left two gaps. §7.4 wrote and re-checked the manifest at step 6 and promoted at step 7,
+while §7.2, §5.11.7 and §9 said a failure never writes a manifest. And "promote the artifact and
+the manifest atomically" named no atomicity boundary. This subsection defines both. It applies to
+every policy; §7.4 fixes the order under Option A.
+
+#### 7.5.1 Three manifest states, and when a manifest is evidence
+
+| State | Where it exists | Is it a backup? | What may read it |
+|---|---|---|---|
+| **Staged manifest** | only inside the staging directory this run created, next to its artifact | **No.** Provisional, never evidence | only the run that wrote it, for the read-back check of step 6 |
+| **Published manifest** | inside the final backup directory, after the publication of §7.5.2 succeeded | part of a completed backup only together with the artifact it lists | the restore tool, the operator, retention |
+| **Abandoned manifest** | inside a staging directory left by a failed or interrupted run | **No** | nothing: the tool refuses that directory and reports its path |
+
+- A manifest becomes evidence of a completed backup in exactly one moment: when the publication
+  of §7.5.2 succeeds with the artifact it describes. Nothing earlier counts, and no exit code,
+  log line or summary may present a staged manifest as a backup.
+- A staged manifest records the artifact by name, size and SHA-256 exactly as §7.3 requires. It
+  carries no "complete" flag, so no field can be mistaken for a completion marker: the
+  directory and the publication result decide that (§7.5.2).
+- A staged manifest is never written into the final backup directory, is never copied there on
+  its own, and is never renamed there on its own.
+- A failure at any stage in §7.5.3 leaves no published manifest. A run that fails after the staged
+  manifest was written leaves that manifest inside the staging directory only.
+
+#### 7.5.2 The publication boundary
+
+A backup is published by one directory-level operation: the staging directory that holds both the
+final artifact and the staged manifest is renamed to the destination path. The destination is
+therefore one directory per backup (§5.11.4), and the rename is the only step that makes the
+backup visible.
+
+Preconditions, all checked before the rename:
+
+1. Both files are completely written and verified inside the staging directory: the archive and
+   encrypted-artifact verifications of §7.4 steps 2 and 4, and the hash, size and manifest
+   read-back of steps 5 and 6. Under Option B the equivalent checks of §7.2 apply.
+2. Plaintext cleanup has completed: under Option A the plaintext archive was removed. If it could
+   not be removed, the run has already failed with exit 9 and does not publish.
+3. The staging directory and the destination share one filesystem or volume: the tool compares
+   the device identity (POSIX `st_dev`) or the volume serial of both parents (Windows) and
+   refuses (exit 2) when they differ or cannot be read. It never falls back to a copy and never
+   moves data across a volume.
+4. The destination path does not exist. An existing path is refused (exit 2), whatever it holds,
+   and nothing in it is modified. The tool has no overwrite, no merge and no retry that replaces
+   an entry (§5.11).
+5. The destination's parent directory exists, is a directory, and is writable by the runtime
+   identity.
+6. The staging directory contains exactly the files the manifest lists. Any other entry, including
+   a second manifest, is a refusal (exit 2): the run does not publish a directory it does not
+   fully account for.
+
+The destination is not valid before the rename succeeds. There is no partially published backup:
+before the rename the destination does not exist, and after a successful rename it holds the
+complete pair.
+
+**Four separate properties, and what this design claims:**
+
+| Property | Claim | Basis |
+|---|---|---|
+| Atomic visibility of the published backup | **Claimed as a design requirement.** A reader sees the destination either absent or complete with both files | a single rename of one directory on one volume |
+| Durability after a crash or power loss | **Not claimed.** The rename is not a flush, and neither file nor either parent directory is synced | no flush design exists and no test evidence exists |
+| Cleanup of staging data | **Best effort only.** Staging data is removed on failure where the filesystem permits; a removal failure is reported by path with exit 9 | cleanup can fail; see §7.5.3 |
+| Recovery from an ambiguous publication outcome | **Not solved.** If the rename reports an error but the destination name now exists, the tool cannot tell what happened | no verified platform behaviour |
+
+**Platform status.** Whether the directory rename is atomic, and what it does when the destination
+appears between the check and the rename, is `NOT VERIFIED` for Windows and for POSIX. The
+implementation must validate it on the supported platform before any claim is made, and the owner
+must approve that validation (§15 item 20). If the validation fails, publication is an unresolved
+design decision: this document does not substitute another mechanism. A copy followed by a
+rename, or a two-file promotion, would each need an explicit owner decision, and none is proposed
+here.
+
+**Ambiguous outcome.** When the outcome is uncertain the tool stops, reports exit 9, names the
+destination and the staging path, and states that the state is unverified. It does not retry the
+publication, does not delete the destination, and does not report a completed backup. A retry
+could publish a second directory or replace a good backup, so the operator inspects the paths and
+decides. The restore tool refuses a directory it cannot verify (§8.2).
+
+#### 7.5.3 Failure behaviour at each stage
+
+| # | Failing stage | Staged manifest may exist | Temporary artifact may exist | In the final backup directory | Required cleanup or recovery | Run reported successful |
+|---|---|---|---|---|---|---|
+| 1 | Dump creation | no | a partial dump, in the staging directory only | nothing; the destination was never created | remove this run's staging data; report the path if removal fails | **no** — exit 5 |
+| 2 | Plaintext archive validation | no | the plaintext archive, in staging only | nothing | remove this run's staging data; report a removal failure | **no** — exit 6 |
+| 3 | Encryption | no | the plaintext archive and a partial encrypted output, in staging only | nothing | remove the partial output and the plaintext; report a removal failure | **no** — exit 5 |
+| 4 | Encrypted-artifact verification | no | the encrypted output, in staging only | nothing | remove this run's staging data; report a removal failure | **no** — exit 6 |
+| 5 | Hashing or size calculation | no | the encrypted output, in staging only | nothing | remove this run's staging data; report a removal failure | **no** — exit 6 |
+| 6 | Staged manifest write or read-back | **yes**, staged only | the encrypted output, in staging only | nothing | remove the staged manifest and the staging data, then report exit 6; a removal failure is reported by path and raises the code to exit 9 | **no** — exit 6 |
+| 7 | Plaintext cleanup | yes, staged only | the encrypted output and the plaintext, in staging only | nothing; the destination is still absent | report exit 9 with the staging path: the plaintext could not be removed, so nothing is published; the tool does not retry | **no** — exit 9 |
+| 8 | Publication (the directory rename) | yes, staged only until the rename succeeds | yes, in the staging directory | either the complete directory or nothing; an ambiguous result is possible | no retry; report exit 9 with both paths when the outcome is uncertain, exit 2 when the destination exists | **no** — exit 2 or 9 |
+| 9 | Post-publication verification | yes, published inside the destination | no | the complete directory, with a hash or read-back mismatch | the tool does not delete a published directory; it reports exit 9 with the path and the mismatch, and the owner quarantines or removes it | **no** — exit 9 |
+
+Rules that hold at every stage:
+
+- No failed run is reported as a completed backup, and no exit-0 path exists after a failure.
+- No incomplete or unverified artifact is treated as a valid backup, and none is published.
+- A staged manifest is never accepted as a completed manifest, and a published manifest is accepted
+  only with the artifact it lists.
+- No manifest states `encryption_verified: true` unless step 4 of §7.4 succeeded. The staged
+  manifest is written after step 4, so the field is truthful when it appears, and a missing field
+  is a refusal for a promoted Option A artifact (§7.3, §8.2).
+- The fail-closed policy is unchanged: there is no unencrypted fallback, no retry with relaxed
+  checks, and no publication after a verification failure.
+- A cleanup failure is reported explicitly, with the path and exit 9. The tool never states that
+  cleanup succeeded when it did not, and it never deletes a path it cannot attribute to this run.
+- Residual data can remain. A filesystem that refuses deletion, a read-only volume, a file lock or
+  a hard process kill can leave a staging directory, a plaintext archive or a password file. The
+  tool reports what it could not remove and does not promise that a failed run leaves nothing
+  behind (§14).
+- Post-publication verification is required only if the approved design requires it. This document
+  proposes it, because it is cheap and it turns a silent corruption into exit 9. The owner
+  approves or rejects it with §15 item 20.
+
+#### 7.5.4 How restore distinguishes a completed backup
+
+- The restore tool accepts a backup directory only when it holds the manifest, every artifact the
+  manifest lists, and a matching size and SHA-256 for each (§8.2). A manifest alone is not a
+  backup, and an empty artifact list is a refusal.
+- A backup whose publication outcome was ambiguous is not distinguishable by content alone.
+  Restore therefore relies on the hash comparison: a truncated, missing or extra artifact is
+  exit 6, and a manifest that lists nothing is exit 6.
+- A staging directory (the `.incomplete-` naming of §5.11.5) is refused (exit 2) and reported by
+  path. The restore tool never adopts, renames, repairs, completes or deletes staging data, and it
+  never reconstructs a manifest.
+- No restore behaviour, isolation policy or authorization is changed by this subsection. Restore
+  stays NOT AUTHORIZED.
+
 The design prevents accidental backup of an unintended database by requiring an explicit DSN
 (no default) and by recording and displaying the sanitized target before dumping. It prevents
-accidental destruction of an earlier backup by refusing any non-empty destination and by never
-replacing an artifact (§5.11).
+accidental destruction of an earlier backup by refusing an existing destination and by never
+replacing an artifact (§5.11, §7.5.2).
 
 ---
 
@@ -1497,6 +1744,12 @@ or approves an allowlist entry.
 
 - **Explicit backup artifact selection:** the operator names the backup directory; no
   implicit "latest" selection in the initial version.
+- **Completed-backup identification (Task 05H):** a directory is a backup only when it holds the
+  manifest and every artifact that manifest lists, with matching size and SHA-256. A manifest
+  without its artifact, an artifact without a manifest, an empty artifact list, and a staging
+  directory named `.incomplete-…` (§7.5.2) are each refused (exit 6, or exit 2 for a staging path)
+  and the path is reported. The restore tool never adopts, renames, repairs, completes or deletes
+  staging data, and it relies on the hash comparison rather than on any completion field (§7.5.4).
 - **Manifest and integrity verification:** read the manifest, verify every listed artifact
   exists, is non-empty, and matches its recorded SHA-256. Refuse on any mismatch (exit 6). The
   encryption record (§7.3) is compared with the policy this implementation is configured for. A
@@ -1591,8 +1844,13 @@ or approves an allowlist entry.
   `CREATE DATABASE`; a failed target is preserved for inspection.
 - **No symlink/path traversal:** backup, destination and allowlist paths are resolved and
   checked; a symlinked destination is refused.
-- **Safe handling of incomplete backups:** manifest written only after verification; partial
-  files are not reported as complete.
+- **Safe handling of incomplete backups:** a manifest is staged only after verification and is
+  published together with its artifact by one directory-level operation; a staged manifest is
+  never evidence of a completed backup, and partial files are not reported as complete (§7.5).
+- **Publication is one operation with stated limits (Task 05H):** the destination either does not
+  exist or holds the complete pair. Atomic visibility is a design requirement, while durability
+  after a crash, cleanup of staging data and recovery from an ambiguous outcome are **not**
+  claimed; an uncertain outcome is reported as exit 9 with both paths (§7.5.2).
 - **Safe handling of interrupted operations:** temporary artifact files are removed; no
   partial artifact is reported as complete; the password file is removed in `finally`, and an
   unremovable file is reported by path (never by content).
@@ -1680,14 +1938,14 @@ Stable across both tools:
 |---|---|
 | 0 | Success |
 | 1 | Unexpected internal error |
-| 2 | Invalid arguments / configuration refusal (missing DSN, unsafe or unapproved target, ambiguous identity, ambiguous credential mode, unsupported or any present SSL client-key material, restore isolation not established, target not on allowlist, allowlist integrity or ownership failure, allowlist changed during the run, a backup or restore that the recorded authorization level does not permit (§5.12.1), non-empty backup destination, confirmation mismatch, missing executable, unverifiable permission control) |
+| 2 | Invalid arguments / configuration refusal (missing DSN, unsafe or unapproved target, ambiguous identity, ambiguous credential mode, unsupported or any present SSL client-key material, restore isolation not established, target not on allowlist, allowlist integrity or ownership failure, allowlist changed during the run, a backup or restore that the recorded authorization level does not permit (§5.12.1), confirmation mismatch, missing executable, unverifiable permission control, an existing backup destination path, staging on a different volume or filesystem, an unaccounted entry in the staging directory (§7.5.2)) |
 | 3 | Contention (advisory lock held, or another backend connected to the restore target) |
 | 4 | Database unavailable / connection or authentication failure |
 | 5 | Backup or restore operation failure (includes an encryption mechanism failure under Option A, §7.4) |
 | 6 | Integrity / manifest failure (includes a plaintext archive validation failure or an encrypted-artifact verification failure, §7.4) |
 | 7 | Version incompatibility |
 | 8 | Post-restore validation failure |
-| 9 | Unconfirmed outcome (e.g. interrupted, cleanup failed, target state uncertain) |
+| 9 | Unconfirmed outcome (e.g. interrupted, cleanup failed, plaintext removal failed, an ambiguous publication outcome, a failed post-publication verification, target state uncertain) |
 
 Each code has one consistent meaning across both tools. Security refusals use exit 2, never a
 success or warning code.
@@ -1767,8 +2025,9 @@ success or warning code.
   not appear as a default, and a real-data backup is refused as not authorized.
 - *(05F)* Option A selected and the approved mechanism unavailable or failing → fail closed, no
   completed artifact, no manifest written.
-- *(05G)* Level L1 offline test: no database connection, no artifact written, and no encryption
-  option needed (§5.12.1).
+- *(05G; authorization rule in 05I)* Level L1 offline test, run only after an owner authorization
+  for stage A1a is recorded under §15 item 19: no database connection, no artifact written, and no
+  encryption option needed (§5.12.1, §5.12.2).
 - *(05G)* Level L2 validation run against a disposable synthetic database, with a recorded owner
   authorization and a disposable destination that the run removes → the artifact is not
   retained, and no protection claim is printed. This row is conditional; Task 05G executes no
@@ -1778,6 +2037,24 @@ success or warning code.
   (§7.4). Conditional on the owner's decision.
 - *(05G)* Option A, encryption succeeds but verification fails → exit 6, no manifest, nothing
   promoted, plaintext removed, and the run is not reported as a completed backup. Conditional.
+- *(05H)* Failure injected at each stage of §7.5.3 in turn → no completed backup reported, no
+  published manifest, and the destination absent after stages 1–7.
+- *(05H)* A staged manifest exists after stage 6 and is asserted absent from the final directory;
+  a partial artifact and a manifest alone are refused by restore (exit 6).
+- *(05H)* A staged file that cannot be removed → the path is reported, the exit code is 9, and the
+  output never states that cleanup succeeded.
+- *(05H)* Publication into an existing destination path → exit 2; an empty existing directory and
+  a completed backup are both refused, and the existing content is unchanged.
+- *(05H)* Staging directory on a different volume from the destination → exit 2, no rename, no
+  copy, and no partial publication.
+- *(05H)* A staging directory holding an entry the manifest does not list → exit 2, nothing
+  published.
+- *(05H)* An error reported by the rename while the destination now exists → exit 9, both paths
+  reported, no retry, no deletion, and no completion claim.
+- *(05H; 05I)* Level L1 offline test with no §15 item 19 authorization recorded → no connection,
+  no subprocess, no password file for a real credential and no artifact; a passing test is not
+  evidence that the credential mechanism is approved, and the run is refused as not authorized
+  (§5.12.2).
 
 ### Restore
 
@@ -1841,6 +2118,10 @@ success or warning code.
   accepted as evidence of protection.
 - *(05G)* Option A artifact whose record is missing or shows `encryption_verified: false` → exit
   6, no connection (§7.4, §8.2). Conditional on the owner's decision.
+- *(05H)* Backup directory holding a manifest without its artifact, or an artifact without a
+  manifest → exit 6, no connection.
+- *(05H)* Backup path that is a staging directory (`.incomplete-…`) → exit 2 and reported; it is
+  never adopted, renamed or repaired (§7.5.4).
 
 ### Integration
 
@@ -1888,8 +2169,8 @@ be).
   is authorized until isolation is approved and validated (§5.10.2), and which Track A and
   Track B stages are authorized (§5.12).
 
-No documentation is modified by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F or
-Task 05G except this document.
+No documentation is modified by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F,
+Task 05G or Task 05H except this document.
 
 ---
 
@@ -1955,6 +2236,22 @@ Task 05G except this document.
 - **Backup immutability is conservative:** a completed artifact is never replaced, so a
   mistaken destination name wastes a run and needs a new directory. This is deliberate; an
   overwrite capability is a separate owner decision (§15 item 14).
+- **Publication atomicity and durability are not verified (Task 05H):** one directory rename is the
+  only publication step, so a reader sees the destination absent or complete. That is a design
+  requirement, not a measured property. Whether the rename is atomic on NTFS or on a POSIX
+  filesystem, and what it does when the destination appears at the same moment, is `NOT VERIFIED`.
+  Neither file nor either parent directory is synced, so durability after a power loss is not
+  claimed (§7.5.2).
+- **A failed run can leave data behind (Task 05H):** staging data, a plaintext archive or the
+  temporary password file can survive a deletion failure, a read-only volume, a file lock or a
+  hard process kill. The tool reports every path it could not remove and never claims a cleanup
+  that did not happen (§7.5.3).
+- **An ambiguous publication outcome needs a human decision (Task 05H):** the tool does not retry
+  and does not delete a published directory, because either action could remove or duplicate a
+  good backup. The operator inspects the reported paths and decides (§7.5.2).
+- **A staged manifest is evidence of nothing (Task 05H):** the completion of a backup is decided by
+  the publication result and by the hash comparison of the artifact, not by a field inside the
+  manifest. A reader who accepts a manifest without its artifact is outside this design (§7.5.1).
 - **Residual credential exposure:** a hard process kill can leave the temporary password file
   on disk. The file is short-lived and reported when it cannot be removed, but the risk is not
   zero.
@@ -1975,8 +2272,8 @@ Task 05G except this document.
 
 All items in §6 remain unresolved. No item is approved, and silence is not approval.
 Implementation follows the two independent tracks in §5.12 and the four levels in §5.12.1:
-backup work at level L1 needs items 5 and 17 only and no encryption decision; level L2 needs a
-recorded owner authorization for the validation run, not an encryption decision; level L3 needs
+backup work at level L1 needs only item 19 in this list (§5.12.2); level L2 needs items 5 and 17, plus
+a recorded owner authorization for the validation run, and no encryption decision; level L3 needs
 item 1, plus item 2 under Option A; level L4 adds items 7–11. Restore work needs every item that
 track lists. In particular:
 
@@ -2024,10 +2321,28 @@ track lists. In particular:
     with established, testable behaviour, or confirm that no deployment uses a client
     certificate at all. Accepting a key because no encryption marker was found is not an option
     this design offers.
-19. **Implementation authorization per track and per level** (Task 05E; extended in Task 05G):
-    record which Track A stage and which Track B stage, if any, are authorized, using the labels
-    in §5.12 and the levels in §5.12.1. Track A work does not authorize Track B, and level L1 or
-    L2 does not authorize a real-data backup.
+19. **Implementation authorization per track, per stage and per level** (Task 05E; extended in
+    Task 05G; clarified in Task 05I): record which Track A stage and which Track B stage, if any,
+    are authorized, using the labels in §5.12 and the levels in §5.12.1. Record each one as a
+    separate entry, so that an authorization for **stage A1a at level L1** cannot be read as an
+    authorization for A1b, A2, A3, A4 or any Track B stage:
+    - Track A — `A1a / L1`: **not recorded**; `A1b / L2`: **not recorded**; `A2 / L3`: **not
+      recorded**; `A3 / L4`: **not recorded**; `A4 / L4`: **not recorded**.
+    - Track B — `B1 / L1`: **not recorded**; `B2 / L2`: **not recorded**; `B3 / L3–L4`: **not
+      recorded**.
+
+    No entry carries an approving name, date or label, because the owner has supplied none. Stage
+    A1a needs this entry and no other item in this list (§5.12.2). Track A work does not authorize
+    Track B, level L1 or L2 does not authorize a real-data backup, and a record for one stage or
+    level never covers another.
+20. **Backup publication mechanism** (Task 05H): approve one directory-level rename as the only
+    publication step together with its preconditions of §7.5.2, and approve the validation that
+    must show the platform behaviour: that the rename is atomic on the supported filesystem,
+    that it refuses an existing destination, and that it reports an ambiguous outcome. Also
+    confirm whether a post-publication verification step is required, and confirm that the
+    destination must not exist rather than be empty at the start (§5.11.3). Windows and POSIX
+    rename behaviour is `NOT VERIFIED` today; if the validation fails, no publication mechanism
+    is selected.
 
 ---
 
@@ -2038,15 +2353,19 @@ does not unlock a Track B step.
 
 **Track A — backup CLI**
 
-1. Owner records the Track A stage and level that are authorized (§5.12.1). Levels L1 and L2
-   need §15 items 5 and 17 only; level L3 needs item 1 as well, and item 2 (mechanism and
-   verification procedure) when Option A is chosen.
+1. Owner records the Track A stage and level that are authorized (§5.12.1). Level L1 needs item
+   19 only, recorded for stage A1a (§5.12.2); level L2 needs items 5 and 17; level L3 needs item 1
+   as well, and item 2 (mechanism and verification procedure) when Option A is chosen. No step
+   below may start until the authorization for the stage it belongs to is recorded.
 2. Implement `tools/db_backup.py` per §7 and §5.8, with all client-key material refused per
    §5.8.10, the ordered Option A sequence of §7.4, and the manifest encryption record of §7.3
    filled only from the policy the owner selected.
 3. Add offline unit tests at level L1 and, only after a recorded L2 authorization, run
    controlled validation against a disposable synthetic database with a disposable destination
-   that the run removes; no artifact is retained (§12).
+   that the run removes; no artifact is retained (§12). Validate the publication boundary of
+   §7.5.2 on the supported platform before any artifact is published: one directory rename, the
+   same-volume check, the destination-exists refusal and the ambiguous-outcome report (§15
+   item 20).
 4. Owner resolves items 7, 8, 9, 10 and 11 before any backup is represented as
    production-capable.
 
@@ -2073,11 +2392,12 @@ does not unlock a Track B step.
     key path resolution, refusal of `sslkey`, `sslcert` and `sslpassword`, and the no-console
     failure behaviour.
 
-No step is executed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F or Task 05G.
+No step is executed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F, Task 05G or
+Task 05H.
 
 ---
 
-## 17. Correction history (Task 05A to Task 05G)
+## 17. Correction history (Task 05A to Task 05I)
 
 Task 05A is a documentation-only correction. It changes no code, no test, no ledger, and no
 other document.
@@ -2204,21 +2524,60 @@ policy, dump scope, role/grant policy, empty-target-only restore, immutable comp
 the Windows and POSIX `NOT VERIFIED` statements, and the R-07 status. Neither Option A nor
 Option B is selected.
 
+### Correction history (Task 05H)
+
+Task 05H is documentation-only. It keeps every Task 05A to Task 05G correction and changes no
+code, test, ledger or other document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **A — Manifest creation and failure handling** | §1, §4.1 (new FR-29), §5 table, §5.2, §5.11 (items 3, 5, 7), §6, §7.2 (destination, temporary-file and failure bullets), §7.4 (steps 6–7, answers, additional rules), new §7.5.1, new §7.5.3, §8.2, §9, §11, §12, §14, §17, §18 | §7.4 wrote and re-checked the manifest at step 6 and promoted at step 7, while §7.2, §5.11.7 and §9 said a failure never writes a manifest. The three manifest states are now defined, a staged manifest is never evidence, and every failing stage has a stated artifact, cleanup and reporting outcome |
+| **B — Atomic promotion** | §1, §4.1 (new FR-30), §5 table, §5.11 (items 3, 5), §6, §7.2, §7.4 (step 7), new §7.5.2, new §7.5.4, §8.2, §9, §11, §12, §14, §15 (item 20), §16, §17, §18 | "Promote the artifact and the manifest atomically" named no atomicity boundary. Publication is now one directory rename with six preconditions, the destination must not exist, and atomic visibility is separated from durability, cleanup success and recovery from an ambiguous outcome. Platform behaviour is `NOT VERIFIED` and is owner decision 20 |
+| **C — L1 prerequisites** | §1, §5 table, §5.12.1 (stage A1a and A1b), new §5.12.2, §6, §12, §15 (intro), §16 (step 1), §18 | Level L1 required §15 items 5 and 17 although an offline stage starts no subprocess, creates no password file for a real credential and handles no secret. L1 now needs no item beyond the owner authorization of §15 item 19, both items are explicit at L2, and L2–L4 are not weakened |
+| Consistency audit | Whole document | Reconciled every staged, published and abandoned manifest, completion, publication, promotion, rename, destination, staging, cleanup, residual, plaintext, `encryption_verified`, L1–L4, `NOT AUTHORIZED`, `PRODUCTION USE NOT AUTHORIZED`, Task 05G and Task 05H occurrence; exit codes 2 and 9 cover the new refusals; §7.4, §7.5, §8.2 and §12 describe the same behaviour |
+
+Unchanged by Task 05H: the encryption alternatives (neither selected), the client-key refusal
+policy, the SSL credential separation, the password-file proposal, the child-environment
+allowlist, the restore allowlist and isolation positions, the seven-gate restore sequence,
+retention, scheduling, offsite prohibition, version policy, dump scope, role/grant policy,
+empty-target-only restore, immutable completed artifacts, the Windows and POSIX `NOT VERIFIED`
+statements, and the R-07 status. Neither Option A nor Option B is selected, and no authorization
+level or track is approved.
+
+### Correction history (Task 05I)
+
+Task 05I is documentation-only. It keeps every Task 05A to Task 05H correction and changes no
+code, test, ledger or other document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **A — L1 authorization prerequisite** | §1, §5 table, §5.12.1, §5.12.2, §6, §12, §15 (intro, item 19), §16 (step 1), §17, §18, Final verification | The document said "L1 needs no §15 item" in several places. Read alone, that statement implies that stage A1a is authorized without a decision. L1 now needs the explicit owner authorization recorded under §15 item 19 and no other item, and the status stays `NOT AUTHORIZED` |
+| **B — §15 item 19 records one stage at a time** | §15 item 19, §5.12.1, §5.12.2, §16 (step 1) | Item 19 asked for "the Track A stage" without separating A1a from the later stages. It now lists every Track A and Track B stage as a separate entry, all `not recorded`, so an A1a/L1 authorization cannot be read as an authorization for A1b, L2, L3, L4 or restore |
+
+Unchanged by Task 05I: the encryption alternatives (neither selected), the L2 and L3 and L4
+prerequisites, the Track B prerequisites and stages, the client-key refusal policy, the SSL
+credential separation, the password-file proposal, the child-environment allowlist, the restore
+allowlist and isolation positions, the seven-gate restore sequence, retention, scheduling, offsite
+prohibition, version policy, dump scope, role/grant policy, empty-target-only restore, immutable
+completed artifacts, the manifest and publication requirements, the Windows and POSIX `NOT
+VERIFIED` statements, and the R-07 status. No owner authorization is created or inferred.
+
 ---
 
 ## 18. Recommendation
 
 **NEEDS OWNER DECISIONS. NO IMPLEMENTATION TRACK IS AUTHORIZED.**
 
-The design is internally consistent after Task 05G, and the remaining gaps are owner decisions
+The design is internally consistent after Task 05I, and the remaining gaps are owner decisions
 and evidence gaps, not contradictions. The two tracks in §5.12 and the four levels in §5.12.1
 replace the earlier single "implementation must not begin" rule:
 
 - **Track A (backup):** NOT AUTHORIZED at every stage. Level L1 (synthetic-only development)
-  needs items 5 and 17 only and no encryption decision. Level L2 (controlled validation on a
-  disposable synthetic database) needs its own recorded owner authorization. Level L3 needs
-  item 1, plus item 2 under Option A. Levels L3 and L4 need items 7–11. No stage is
-  production-ready until validation evidence and owner acceptance exist.
+  needs the explicit owner authorization recorded under §15 item 19 and no other item, and no
+  encryption decision (§5.12.2). Level L2 (controlled validation on a disposable synthetic
+  database) needs items 5 and 17 and its own recorded owner authorization. Level L3 needs item 1,
+  plus item 2 under Option A. Levels L3 and L4 need items 7–11. No stage is production-ready until
+  validation evidence and owner acceptance exist.
 - **Track B (restore):** NOT AUTHORIZED. Every prerequisite in §5.12 applies. Real-target
   restore is PRODUCTION USE NOT AUTHORIZED until the isolation approach (item 13) is approved
   and validated by controlled testing. Windows restore stays prohibited while ACL and handle
@@ -2242,18 +2601,36 @@ selected, no real-data backup is authorized and the manifest records no encrypti
 Option A the order is fixed (§7.4): plaintext archive validation, encryption, verification of the
 encrypted artifact, hash and size of that same retained artifact, manifest, then promotion. A
 verification failure fails closed, and a promoted artifact always records
-`encryption_verified: true`. Task 05G selects neither option and grants no authorization.
+`encryption_verified: true`. Task 05G selected neither option and granted no authorization.
+
+Task 05H makes the end of that sequence unambiguous (§7.5). A manifest is staged inside the
+staging directory, published with its artifact, or abandoned; only a published manifest with the
+artifact it lists is evidence of a completed backup. Publication is one directory-level rename
+with six preconditions, the destination must not exist, and a run whose publication fails or is
+uncertain is reported as exit 2 or exit 9 and is never retried or deleted by the tool. Atomic
+visibility is a design requirement; durability, cleanup success and recovery from an ambiguous
+outcome are not claimed, and the platform rename behaviour is `NOT VERIFIED` until owner decision
+20 validates it. Level L1 needs the item 19 authorization and no other item, and L2 to L4 keep
+every prerequisite they had. Task 05H grants no authorization.
+
+Task 05I corrects the wording that read as an L1 authorization (§5.12.2). Stage A1a is offline
+synthetic-only coding and unit testing. It needs one owner record: an authorization for stage A1a
+at level L1 under §15 item 19. It needs no other §15 item and no encryption decision, and it may
+not connect to a database, start an external subprocess, handle a real credential or secret,
+create a retained artifact or use real application data. That record is not present today, so L1
+stays `NOT AUTHORIZED`. An A1a/L1 authorization unlocks nothing else: not A1b, not L2, L3 or L4,
+and not any Track B stage. Task 05I creates no approval and closes nothing.
 
 R-07 remains OPEN. No implementation, test, database operation, or documentation change outside
-this file was performed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F or
-Task 05G.
+this file was performed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F, Task 05G,
+Task 05H or Task 05I.
 
 ---
 
 ## Final verification
 
-- Document re-read: yes, after the Task 05B, Task 05C, Task 05D, Task 05E, Task 05F and Task 05G
-  edits.
+- Document re-read: yes, after the Task 05B, Task 05C, Task 05D, Task 05E, Task 05F, Task 05G,
+  Task 05H and Task 05I edits.
 - The password file is never described as supplying `sslpassword`; that case is a refusal.
 - A run without a tool-supplied password is described as "no tool-supplied password", never as
   a passwordless or safe connection.
@@ -2276,7 +2653,23 @@ Task 05G.
   promotion. A verification failure fails closed with exit 6.
 - `encryption_verified` is `true` for every promoted Option A artifact, and the manifest
   describes only the artifact that is retained, never a plaintext or intermediate file.
-- Current-revision statements name Task 05G; the Task 05E and Task 05F correction-history entries
+- A manifest is staged, published or abandoned (§7.5.1); only a published manifest with the
+  artifact it lists is evidence of a completed backup, and no field acts as a completion marker.
+- Publication is one directory-level rename with six stated preconditions (§7.5.2); the
+  destination must not exist; atomic visibility is claimed as a design requirement, while
+  durability, cleanup success and recovery from an ambiguous outcome are explicitly not claimed.
+- All nine sequence stages list whether a staged manifest and a temporary artifact may exist, what
+  the final directory holds, the cleanup required and whether the run is reported successful
+  (§7.5.3); no failed run is reported as a completed backup and no cleanup failure is reported as
+  a success.
+- Level L1 needs the item 19 authorization and no other §15 item; the authorization is not
+  recorded, so L1 is `NOT AUTHORIZED`. L2 to L4 keep every prerequisite they had (§5.12.2), and
+  Track B is unchanged.
+- No statement says that L1 is authorized automatically or that L1 needs no owner authorization;
+  every "no §15 item" statement now names the item 19 authorization as the one requirement.
+- §15 item 19 lists each Track A and Track B stage separately, all `not recorded`, with no name,
+  date or approving label.
+- Current-revision statements name Task 05I; the Task 05A to Task 05H correction-history entries
   are unchanged.
 - No real-target restore safety claim appears anywhere; isolation is an open limitation until it
   is approved and validated (§5.10.2).
