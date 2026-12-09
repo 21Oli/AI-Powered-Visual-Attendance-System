@@ -1,14 +1,17 @@
 # P8.6 Task 05 — PostgreSQL Backup and Restore Requirements and Design
 
 **Status:** DESIGN ONLY — NO IMPLEMENTATION
-**Task:** P8.6 Task 05 — PostgreSQL Backup and Restore Requirements and Design
+**Task:** P8.6 Task 05 (revised by Task 05A) — PostgreSQL Backup and Restore Requirements and Design
 **Finding under design:** R-07 (Medium) — No PostgreSQL dump/restore tooling
 **Date of design:** 2026-12-08
+**Revision:** 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections; see §17)
+**Previous revisions:** 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
 **Document path:** `docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md`
 
 This document is a requirements and technical design. It does not implement `tools/db_backup.py`
 or `tools/db_restore.py`, does not modify any existing file, does not touch the database, and
-does not close R-07.
+does not close R-07. Every policy below is a **proposal** for owner review unless stated
+otherwise; no policy in this document is approved.
 
 ---
 
@@ -23,12 +26,21 @@ documentation.
 Task 05 resolves the policy questions raised by Task 04 and proposes a concrete, minimal,
 implementation-ready design for two operator CLIs (`tools/db_backup.py`, `tools/db_restore.py`)
 that follow the repository's existing patterns (lazy imports, sanitized output, target
-discipline, exit-code contracts, opt-in integration tests). Every policy below is a **proposed
-default** for owner review, not an approved requirement. Several decisions require explicit
-owner confirmation and are listed in §15.
+discipline, exit-code contracts, opt-in integration tests). Task 05A corrects four review
+findings: a credential-handling contradiction, a non-empty restore override, target safety
+that relied only on "not the application/test DSN", and an ambiguously stated encryption
+policy. Task 05B corrects four further review findings: the credential source was conflated
+with the masked DSN that must never carry the secret, the allowlist had no ownership or
+integrity rule, the empty-target check had no definition and no isolation from concurrent
+clients, and the backup destination rules contradicted each other about overwriting. Task 05C
+corrects five further review findings: the database password and the SSL private-key password
+were treated as one secret, an absent password was not distinguished from a declared
+passwordless connection, the child-process environment was not specified, the allowlist
+ownership model relied on a plain file outside the project, and the allowlist read was not
+protected against time-of-check/time-of-use change.
 
 **Recommendation: NEEDS OWNER DECISIONS.** The design is implementation-ready once the owner
-confirms the policy defaults in §6.
+confirms the policy defaults in §6 and resolves the items in §15.
 
 ---
 
@@ -38,12 +50,12 @@ All ten gaps from Task 04 are carried forward and mapped to this design:
 
 | Task 04 gap | Description | Addressed in |
 |---|---|---|
-| G1 | No PostgreSQL dump tool | §7.2, §16 step 2 |
-| G2 | No PostgreSQL restore tool | §8, §16 step 3 |
+| G1 | No PostgreSQL dump tool | §7.2, §16 step 3 |
+| G2 | No PostgreSQL restore tool | §8, §16 step 4 |
 | G3 | No dump artifact validation | §7.2 (verification step), §10 level 3 |
 | G4 | No isolated restore verification | §10 levels 4–5, §12 |
 | G5 | No failure handling or exit codes | §11 |
-| G6 | No credential-safe invocation pattern | §7.2, §8, §9 |
+| G6 | No credential-safe invocation pattern | §5.8, §7.2, §8.3, §9 |
 | G7 | No scope definition | §5.5 |
 | G8 | No retention/scheduling/offsite guidance | §5.1, §5.3, §5.4 |
 | G9 | No post-restore verification procedure | §10 |
@@ -62,6 +74,10 @@ Task 04 report: `docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.m
 - **Target discipline:** `src/db_target.normalized_target_identity` collapses local host
   aliases and compares `(dbname, host, port)`; `tools/run_migrations.py` refuses the test DSN
   and fails closed on ambiguous identity. This pattern must be reused by any restore tool.
+- **Existing CLI convention:** `tools/run_migrations.py` takes **no DSN argument**. It reads
+  `ATTENDANCE_DATABASE_URL` only, refuses a target that matches the test DSN, and prints only
+  dbname/host/port. The restore design follows this convention rather than accepting a DSN in
+  `argv` (§8.1).
 - **Migrations:** forward-only (`tools/run_migrations.py` status/apply); epilog states
   operational rollback is restore from a verified backup. The migration ledger table
   `schema_version` records applied versions.
@@ -86,21 +102,69 @@ Task 04 report: `docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.m
 
 - **FR-1** A backup CLI produces a PostgreSQL dump of the application metadata database into
   an operator-specified destination.
-- **FR-2** A restore CLI restores a verified dump into an explicitly named, distinct target
-  database.
-- **FR-3** Both CLIs resolve the DSN from `ATTENDANCE_DATABASE_URL` (backup) and an explicit
-  target DSN argument (restore); no hardcoded defaults.
-- **FR-4** Both CLIs reuse existing target-identity comparison to prevent targeting the
-  configured application or test database during restore.
+- **FR-2** A restore CLI restores a verified dump into an explicitly identified, distinct
+  target database.
+- **FR-3** The backup tool resolves its DSN from `ATTENDANCE_DATABASE_URL`; the restore tool
+  resolves its target from a dedicated environment variable or a target file. Neither tool
+  accepts a DSN, password, or secret on the command line. No hardcoded defaults.
+- **FR-4** Both CLIs reuse `normalized_target_identity` to compare the target against the
+  configured application, test and teardown DSNs. This comparison is a **necessary but not
+  sufficient** condition (§5.9).
 - **FR-5** A dump artifact is accompanied by a manifest recording file names, sizes,
   SHA-256, PostgreSQL server/client versions, timestamp and schema version.
 - **FR-6** A backup is not reported successful until its artifact passes an integrity check.
-- **FR-7** Restore refuses a non-empty or ambiguous target by default.
+- **FR-7** Restore requires an empty, positively identified target. There is no override, no
+  force flag, and no automatic drop, recreate, truncate or cleanup.
 - **FR-8** Post-restore validation checks schema version, required tables and a read-only
   query.
-- **FR-9** Console output never contains credentials, DSNs with passwords, driver text, or
-  personal data.
+- **FR-9** Console output never contains credentials, DSNs with passwords, password-file
+  contents, driver text, or personal data.
 - **FR-10** Exit codes are stable and consistent across both tools (§11).
+- **FR-11** *(Task 05A)* No password-bearing DSN, password, or secret is passed in a tool's
+  argument vector or in a `pg_dump`/`pg_restore` argument vector. Credentials travel to the
+  subprocess only through a restricted temporary password file (preferred) or another
+  owner-approved mechanism (§5.8, §8.3).
+- **FR-12** *(Task 05A)* Restore refuses any target whose normalized identity is not an exact
+  match for an entry in an owner-controlled disposable-target allowlist (§5.9).
+- **FR-13** *(Task 05A)* Before a destructive restore, the tool prints the sanitized target
+  identity and requires an operator confirmation that matches it exactly.
+- **FR-14** *(Task 05A)* Restore fails closed when the target identity cannot be established,
+  and never drops, recreates, truncates or deletes a target database or a partially restored
+  target.
+- **FR-15** *(Task 05A)* No tool claims encryption at rest. Unencrypted artifacts may be
+  written only to an owner-approved restricted local destination, and only if the owner
+  accepts that limitation (§5.2).
+- **FR-16** *(Task 05B)* The tools separate four data items: the original credential-bearing
+  source, the sanitized representation used for output, the actual password secret, and the
+  mechanism that carries the secret to the subprocess. A masked or sanitized DSN is never
+  treated as a source of the secret (§5.8).
+- **FR-17** *(Task 05B)* The disposable-target allowlist has an identified owner, an
+  administrative change process, and fail-closed integrity checks (existence, file type,
+  path resolution, content, duplicates, protected entries, permission evidence). Neither
+  tool may create or modify it (§5.9.1, §5.9.2).
+- **FR-18** *(Task 05B)* Restore defines "empty" as an exact, enumerated object set
+  (§5.10.1) and verifies an exclusive-access precondition (§5.10.2). Where exclusive access
+  cannot be guaranteed, the tool does not describe the restore as safe and the prerequisite
+  stays open.
+- **FR-19** *(Task 05B)* A completed backup artifact is immutable. The backup tool never
+  writes into a non-empty destination, never replaces an existing artifact, and has no
+  overwrite option (§5.11).
+- **FR-20** *(Task 05C)* The database authentication password and the SSL private-key password
+  (`sslpassword`) are separate secrets with separate handling. The libpq password file supplies
+  the database password only. A configuration that requires `sslpassword` is refused in the
+  initial version until an owner-approved mechanism exists (§5.8.6).
+- **FR-21** *(Task 05C)* Each run selects exactly one credential mode before any subprocess
+  starts: tool-supplied password, or no tool-supplied password. The mode is decided from the
+  original source, never from a sanitized mapping. An absent password is not treated as proof
+  that the connection is safe, and an ambiguous or foreign credential source is refused
+  (§5.8.7).
+- **FR-22** *(Task 05C)* Every subprocess environment is built from an empty base with an
+  explicit allowlist. No `PG*` connection variable is inherited, so an inherited variable can
+  never change the target identity or supply a credential (§5.8.8).
+- **FR-23** *(Task 05C)* The allowlist has a named administrative identity that differs from
+  the identity that runs the tools, a protected directory and parent path, an atomic reviewed
+  change process, and a read path that pins the opened file's identity (§5.9.1, §5.9.4,
+  §5.9.5). Restore is refused where the platform cannot provide these properties.
 
 ### 4.2 Non-functional requirements
 
@@ -111,6 +175,9 @@ Task 04 report: `docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.m
   loopback on a verified-unused port.
 - **NFR-5** Windows behaviour is specified; POSIX behaviour is marked `NOT VERIFIED` unless
   supported by existing evidence.
+- **NFR-6** *(Task 05A)* A security control (file permissions, allowlist match, password-file
+  cleanup) is treated as satisfied only when the tool has **verified** it at run time. An
+  unverified platform behaviour must cause a refusal, not a warning.
 
 ---
 
@@ -120,14 +187,19 @@ Each row is a **proposed default** requiring owner confirmation. Nothing here is
 
 | Decision | Proposed default | Evidence / basis | Status |
 |---|---|---|---|
-| Retention | 7 daily / 4 weekly / 3 monthly | Proposed policy (Task 05 §3.1) | Requires owner confirmation |
-| Encryption | Encrypted at rest outside an approved protected temporary location | Security recommendation; runbook §8.2 requires protecting backups as sensitive | Requires owner confirmation |
-| Scheduling | Manual CLI only initially; scheduling deferred | Proposed scope (Task 05 §3.3) | Requires owner confirmation |
-| Offsite storage | Deferred; configurable local destination initially | Proposed scope (Task 05 §3.4) | Requires owner confirmation |
+| Retention | 7 daily / 4 weekly / 3 monthly; no automated pruning | Proposed policy (§5.1) | Requires owner confirmation |
+| Encryption | **Unresolved:** Option A (mandatory encryption) or Option B (deferred, owner-accepted limitation) (§5.2) | Security recommendation; runbook §8.2 requires protecting backups as sensitive | **REQUIRES OWNER DECISION — neither option is selected** |
+| Scheduling | Manual CLI only initially; scheduling deferred | Proposed scope (§5.3) | Requires owner confirmation |
+| Offsite storage | Deferred; prohibited until encryption is implemented and accepted (Option A) or explicitly risk-accepted | Proposed scope (§5.4) | Requires owner confirmation |
 | Dump scope | Complete application metadata DB (schema + data); excludes file-level artifacts | Architecture evidence (`src/config.py`, `.env.example` describe DB as metadata only) | Requires owner confirmation |
-| Version policy | Explicit supported PostgreSQL versions recorded in manifest | Compatibility design | Requires owner confirmation |
+| Version policy | PostgreSQL 18.x only; cross-major restore prohibited | Task 03 evidence (18.6) | Requires owner confirmation |
 | Roles/grants | Database objects only in the dump; roles/grants documented as separate handling | PostgreSQL recovery analysis | Requires owner confirmation |
-| Restore target | Empty disposable database only | Safety recommendation | Requires owner confirmation |
+| Restore target | Empty database only; no non-empty override of any kind (§5.9) | Safety requirement | Requires owner confirmation |
+| Restore authorization | Owner-controlled disposable-target allowlist plus identity confirmation (§5.9) | Safety requirement (new in Task 05A) | **REQUIRES OWNER APPROVAL — mechanism does not exist today** |
+| Allowlist ownership and integrity | Owner-only changes outside both tools; fail-closed content, path and permission checks (§5.9.1, §5.9.2) | Safety requirement (new in Task 05B) | **REQUIRES OWNER APPROVAL — administrative mechanism does not exist today** |
+| Restore isolation | Fresh, unused target plus `REVOKE CONNECT` and a pre-restore `pg_stat_activity` check; no exclusivity guarantee (§5.10.2) | Safety requirement (new in Task 05B) | **UNRESOLVED — owner must choose isolation approach** |
+| Completed backup artifacts | Immutable; non-empty destination refused; no overwrite option (§5.11) | Safety requirement (new in Task 05B) | Requires owner confirmation |
+| Credential handling | Restricted temporary libpq password file for the database password only; the secret comes from the original source, never from a masked DSN; no secrets in `argv` (§5.8) | `src/db.py` masks passwords; existing CLIs take no DSN argument | **REQUIRES OWNER APPROVAL — mechanism does not exist today** |
 
 ### 5.1 Retention (proposed)
 
@@ -144,20 +216,47 @@ Each row is a **proposed default** requiring owner confirmation. Nothing here is
 - **No automatic deletion is implemented in the initial version.** Retention is documented
   policy only until a later task implements pruning.
 
-### 5.2 Encryption (proposed)
+### 5.2 Encryption (unresolved — two explicit alternatives)
 
-- A backup artifact must be encrypted at rest when stored outside an explicitly approved
-  protected temporary location.
-- Encryption keys must never be stored alongside backup files.
-- Secrets must never appear in command-line arguments, logs, reports, or exception messages.
-- The repository has no existing encryption dependency or key-management infrastructure.
-  Implementing encryption requires either an owner-approved dependency (e.g. a Python
-  cryptography library) or an external tool (e.g. `gpg`, Windows DPAPI). This is a
-  **missing requirement** that must be resolved by the owner; an insecure substitute (e.g.
-  base64, XOR, or storing the key next to the artifact) is not acceptable.
-- Until encryption is available, the documented default is: backups are written to a
-  protected directory with restricted permissions and the absence of encryption is recorded
-  as a limitation.
+The review found the earlier wording ambiguous: it described encryption as a proposed default
+while also allowing unencrypted backups. The two positions are incompatible. The owner must
+choose one. **This document selects neither.**
+
+#### Option A — Encryption mandatory
+
+- Every backup artifact must be encrypted before it is written outside an approved protected
+  temporary location; no unencrypted artifact may leave that location.
+- The owner must approve the encryption mechanism **and** any dependency it needs. The
+  repository has no encryption dependency and no key-management infrastructure today.
+- The owner must also approve: key storage location, who may read the key, recovery when the
+  key is lost, key rotation, and the rule that keys are never stored next to or inside the
+  backup directory.
+- If a passphrase-based mechanism is approved, the passphrase is handled exactly like a
+  database password (§5.8): never in `argv`, never logged, handed to the subprocess through a
+  restricted mechanism.
+- Until the mechanism is implemented **and** tested, the tooling makes no encryption claim and
+  the artifact is not considered protected.
+- Option A blocks the initial implementation until the dependency or external tool is
+  approved.
+
+#### Option B — Encryption deferred
+
+- The initial tooling may write **unencrypted** artifacts only to a local destination that the
+  owner has approved as restricted.
+- The owner must explicitly accept the limitation in writing before the tool is used on any
+  non-synthetic data.
+- The documented exposure risks are: anyone who can read the destination can read all
+  metadata (user names, employee identifiers, session records); a copied artifact stays
+  readable forever; backup media disposal is uncontrolled.
+- **Windows ACL verification limitation:** the repository contains no evidence that this
+  project can create or verify a restrictive Windows ACL. `os.chmod` on Windows does not
+  produce POSIX-style protection. Any ACL step in the implementation is therefore
+  `NOT VERIFIED` until a test proves it, and the tool must refuse rather than claim
+  protection (§NFR-6). POSIX modes are likewise `NOT VERIFIED` for this project.
+- Under Option B the tooling must **not** state or imply "encrypted at rest", "protected
+  backup", or equivalent.
+- Offsite, removable-media, cloud, network-share or otherwise unprotected storage stays
+  **prohibited** until encryption is implemented and accepted.
 
 ### 5.3 Scheduling (proposed)
 
@@ -172,6 +271,8 @@ Each row is a **proposed default** requiring owner confirmation. Nothing here is
 - Initial implementation uses a configurable local backup destination only.
 - Remote/offsite storage is outside initial scope; the resulting disaster-recovery limitation
   (local-only, single-host) is documented explicitly.
+- Offsite storage remains prohibited until the encryption question (§5.2) is resolved in favour
+  of an accepted mechanism.
 - A future offsite integration must conform to an interface boundary: a destination path/URI
   provided by the operator, with the tool writing to a local staging directory first and
   handing off to an operator-supplied transport. No cloud SDK integration is implemented
@@ -215,13 +316,621 @@ embeddings."
 
 - The dump contains database objects only; role definitions and grants are not included.
 - Restore uses a dedicated administrative connection (a role with sufficient privileges to
-  create/restore objects, e.g. the database owner or a superuser), not the application role.
-- After restore, the application role (`p86t03_app`-equivalent) must be recreated or its
-  grants reapplied; the runbook must document this step.
+  create/restore objects, e.g. the database owner), not the application role, and never a
+  superuser unless the owner approves that explicitly.
+- After restore, the application role must be recreated or its grants reapplied; the runbook
+  must document this step.
 - Least-privilege access is maintained: the application role remains `NOSUPERUSER`,
   `NOCREATEDB`, `NOCREATEROLE`.
 - If role export is required, it is a separate, explicitly documented procedure and not part
   of the initial dump/restore tool.
+
+### 5.8 Credential handling (Task 05A; corrected by Task 05B — proposed, requires owner approval)
+
+The earlier draft required `--target-dsn DSN` while also prohibiting credentials in process
+arguments. That is a contradiction: a DSN normally carries a password, and process arguments
+are readable by other processes of the same user and are commonly captured by shell history
+and process monitors. §5.8.1–§5.8.5 give the authoritative detail, §5.8.6–§5.8.8 cover SSL
+credentials, credential modes and the child environment, and §5.8.9 summarizes the rules.
+
+#### 5.8.1 Four distinct data items (Task 05B)
+
+The Task 05A text was still imprecise. It said the DSN is parsed with `src.db.parse_dsn`
+"with the password masked or removed" and then expected the real password to be available for
+the password file. Both cannot be true: `parse_dsn` returns the `password` key with the literal
+value `***` — masked, not removed (`_redact` in `src/db.py`). The secret cannot be recovered
+from that mapping. Task 05B therefore separates four items.
+
+| # | Item | Lifetime | Printed, logged or recorded in the manifest |
+|---|---|---|---|
+| 1 | **Original credential-bearing source** — the target environment variable value, the `--target-file` contents, or `ATTENDANCE_DATABASE_URL` for backup | read once into a local variable; never stored in settings, a dataclass, a returned dict, or module state | **Never** |
+| 2 | **Sanitized representation** — the mapping from `src.db.parse_dsn` and the tuple from `src.db_target.normalized_target_identity` | may be kept for the run | **The only representation that may be printed, logged or recorded** |
+| 3 | **Database authentication password** — the `password` value taken from item 1 | one short-lived local variable inside the function that writes the password file; never returned or serialised | **Never** |
+| 3a | **SSL private-key password** — the `sslpassword` value, a different secret with no password-file mechanism (§5.8.6) | not kept: a target that needs it is refused before any subprocess starts | **Never** |
+| 3b | **Certificate and key paths** — `sslcert`, `sslkey`, `sslrootcert` values | filesystem paths, not secrets, like `passfile` which `src/db.py` deliberately does not mask | Paths may be shown and recorded; the tool never reads the key file or records its contents |
+| 4 | **Handoff mechanism** — the protected temporary password file plus `PGPASSFILE` | the file path only | Path printed **only** when it could not be removed |
+
+Rules that follow from the table:
+
+- No structure that is printed, logged or written to a manifest ever holds item 1 or item 3.
+- `parse_dsn` output is used for identity, comparison, display and for building the
+  password-free conninfo. It is **not** used to obtain a password (§8.3 step 2).
+- A `password` key that reads `***` proves only that item 1 carried a password value. A
+  missing `password` key proves only that it did not. Neither case says that authentication
+  will succeed.
+- The four items are implemented in one function boundary, so a later change cannot pass the
+  sanitized mapping where the secret is expected.
+- Items 3 and 3a are never combined into one value, one file or one option. The password file
+  has no field for a private-key passphrase (§5.8.6), and the tool does not pretend otherwise.
+
+#### 5.8.2 How the secret is obtained (proposed; not implemented)
+
+1. Read item 1 from exactly one source: the target environment variable or `--target-file`
+   (restore), or `ATTENDANCE_DATABASE_URL` (backup). If two restore sources are set and
+   normalize differently, refuse (exit 2).
+2. Compute item 2 with `src.db.parse_dsn` and `src.db_target.normalized_target_identity`. A
+   parse error or a `None` identity is a refusal (exit 2).
+3. Compute item 3 (the database password) separately, from item 1 only, in one step, with the
+   driver's public `psycopg.conninfo.conninfo_to_dict` (imported lazily — the same public API
+   `src/db.py` already uses; no new dependency and no driver internals). Keep `password` in a
+   local variable for the length of one subprocess call. If the same mapping reports
+   `sslpassword`, stop: that configuration is refused (§5.8.6), and the value is never written
+   anywhere.
+4. If that import or call fails, refuse (exit 2). There is no fallback that guesses or
+   reconstructs a password.
+5. Build the subprocess conninfo from item 2 with `password` removed. A source that carries
+   `sslpassword` was already refused in step 3, and a certificate or key *path* is not a secret
+   (§5.8.6). Item 1 is never passed to a child process.
+
+**Implementation prerequisite.** No code in this repository reads a password for subprocess
+use today, and the `psycopg` import is lazy by design. This sequence is a **design**: status
+`NOT IMPLEMENTED` and `NOT TESTED`. If the implementation task cannot establish it without
+weakening FR-9 or FR-11, it must stop and ask the owner instead of inventing another path.
+
+#### 5.8.3 Temporary password file (retained proposal)
+
+If this mechanism is retained, the file must satisfy every rule below.
+
+- **Format:** one libpq password-file line, `host:port:dbname:user:password`, with `:` and
+  `\` escaped as `\:` and `\\`. UTF-8, one trailing newline.
+- **Scope:** the file carries the database authentication password only. It has no field for
+  an SSL private-key passphrase, and none is ever written into it (§5.8.6).
+- **Creation:** an unpredictable name in the system temporary directory, opened exclusively
+  (`O_CREAT | O_EXCL`) so a pre-existing file or symbolic link is never reused. An existing
+  path is a refusal.
+- **Permissions:** restricted at creation, not after writing — `os.open` mode `0o600` on
+  POSIX. On Windows `os.chmod` does not give POSIX-style protection, so the ACL must be set
+  and then read back and verified before the secret is written. If that verification is not
+  available, the tool **refuses** and writes nothing (exit 2). This is `NOT VERIFIED` for
+  this repository today (§5.2, §14).
+- **Handoff:** the path reaches the child only through the child environment variable
+  `PGPASSFILE`. It is never in `argv` and never in a conninfo string.
+- **Non-interactive:** every subprocess runs with `--no-password` (`-w`), so a missing or
+  rejected credential fails at once instead of prompting on a console the operator may not be
+  watching.
+- **No inheritance:** the child environment is built from an empty base (§5.8.8). It holds
+  `PGPASSFILE`, the platform path variables the executable needs, and nothing else that could
+  carry a credential. An inherited `PGPASSWORD` is never passed.
+- **Cleanup:** deletion runs in a `finally` block that wraps the subprocess call, so it runs
+  on success, on a non-zero exit, and on a raised exception.
+- **Cleanup failure:** if deletion fails, the tool reports the path and the failure, sets
+  exit 9 (unconfirmed outcome), and never prints the contents. The path is printed in this
+  one case only; it is never retried with a different mechanism.
+- **Verification:** the tool confirms the file is gone before it reports exit 0. A file it
+  cannot confirm as removed downgrades the result to exit 9.
+
+**Documented residual risk.** A `finally` block cannot run after a hard process kill
+(`TerminateProcess`, container stop, power loss). Task 03 observed a Windows console control
+event ending the process with exit code 3 rather than a Python clean exit, so cleanup must not
+rely on signal handlers alone. Mitigations: the file exists only for one subprocess lifetime;
+its path is reported when removal fails; the tool refuses to start if it cannot create the
+file safely. The risk is reduced, not zero (§14).
+
+#### 5.8.4 If secure creation cannot be verified
+
+The tool refuses before any subprocess starts: exit 2, one sanitized line, and no partial file
+left behind where the platform allows removal. It does not fall back to `PGPASSWORD`, to a
+password in `argv`, or to an unverified file.
+
+#### 5.8.5 Rejected alternatives
+
+Password in `argv`; password in a long-lived inherited `PGPASSWORD`; base64 or otherwise
+obfuscated passwords; writing the password into the manifest, a log, the backup directory, or
+a project file; recovering a password from `parse_dsn` output or from any masked DSN. A
+different owner-approved mechanism (for example an operator-owned pre-provisioned `.pgpass`,
+or a Windows credential-store entry) is acceptable only if approved before implementation and
+only if it satisfies FR-9 and FR-11.
+
+#### 5.8.6 Database password and SSL private-key password are separate (Task 05C)
+
+A PostgreSQL password file holds `host:port:dbname:user:password`. It has no field for an SSL
+private-key passphrase, and libpq does not read one from it. Task 05B named `sslpassword`
+together with `password`, which implied that one mechanism covers both. It does not.
+
+- **What the password file supplies:** the database authentication password only. No code path
+  writes `sslpassword` into it.
+- **What libpq does with `sslpassword`:** when an encrypted client key needs a passphrase, the
+  client asks for it. This repository has no non-interactive mechanism that supplies it, and no
+  test evidence for one. Every subprocess runs with `--no-password`, so an interactive prompt
+  cannot be served; in an unattended run it would block or fail. A refusal is better than a
+  hang.
+- **The initial version refuses these configurations.** If the original source or the driver's
+  mapping carries `sslpassword`, the tool refuses with exit 2 before any subprocess starts. It
+  does not prompt, does not pass the value in `argv`, does not write it to a file, and does not
+  fall back to `PGPASSWORD` or a service file.
+- **Client certificate and key paths are not secrets.** `sslcert`, `sslkey` and `sslrootcert`
+  are filesystem paths, in the same sense as `passfile` (`src/db.py` masks `password` and
+  `sslpassword` and deliberately does not mask `passfile`). The tool may show and record these
+  paths. It never reads the key file, never copies it, and never records its contents. Only the
+  key's passphrase is a secret.
+- **`sslmode` is a policy choice, not a credential.** A target that requires `sslmode=verify-full`
+  with a client certificate is supported. If it also needs a key passphrase, the run is refused
+  as above.
+- **Fail-closed reporting:** one sanitized line names the unsupported configuration class (for
+  example "SSL private-key password is not supported in this version") and the exit code. It
+  never names the value, the DSN, or the key path's contents.
+- **No claim.** This document does not claim that a secure `sslpassword` mechanism exists. A
+  future mechanism (for example a Windows credential-store entry, or an owner-approved key
+  whose passphrase is not needed) must be designed, approved and tested separately (§15 item
+  15).
+
+#### 5.8.7 Credential mode resolution (Task 05C)
+
+An absent password is not proof that the server needs none, and it is not proof that a
+passwordless connection is safe. The tool selects exactly one mode before any subprocess starts
+and reports the mode name only.
+
+| Mode | Selected when | What the tool does |
+|---|---|---|
+| **M1 — tool-supplied password** | item 1 carries a non-empty `password` | writes the §5.8.3 file, sets `PGPASSFILE` to it, runs with `--no-password`, deletes the file in `finally` |
+| **M2 — no tool-supplied password** | item 1 has no `password` key, or an empty one | sets `PGPASSFILE` to a path that does not exist, runs with `--no-password`, and lets the server decide |
+| **Refusal** | item 1 carries `sslpassword`; a foreign credential source is requested; or the mode is ambiguous | exit 2 with one sanitized line, before any subprocess |
+
+Rules:
+
+- **Detection never uses the sanitized mapping.** A `password` value of `***` means only "a
+  password was supplied". M1 versus M2 is decided from item 1, in the same step that produces
+  the secret.
+- **M2 is not a passwordless guarantee.** Under M2 the server may accept the connection by
+  `trust`, `peer`, certificate, or an integrated mechanism. If it asks for a password,
+  `--no-password` makes libpq fail at once and the tool reports exit 4 with a stable message.
+  The output says "no tool-supplied password"; it never says the connection is passwordless or
+  safe.
+- **No unintended credential source.** In both modes the tool sets `PGPASSFILE` explicitly, so
+  libpq cannot fall back to the operator's default `~/.pgpass`. `PGSERVICE`, `PGSERVICEFILE`
+  and `PGPASSWORD` are absent from the child environment (§5.8.8), so a service file or an
+  inherited password cannot supply a credential by accident. A `PGPASSFILE` that points at a
+  path the tool did not create is refused.
+- **A `passfile=` or `service=` parameter inside item 1 is refused** (exit 2). Those parameters
+  name a credential source the tool does not control, and accepting them would make the chosen
+  mode meaningless. This is in addition to the existing `hostaddr`/`service` identity refusal
+  (§5.9).
+- **Ambiguity is refused.** For example: both target sources set with different content; a
+  password present together with a requested external credential source; a driver mapping that
+  reports a password item 1 does not contain; or an unreadable target file. The tool never
+  picks one interpretation and continues.
+- **Redaction.** Diagnostics name the mode, the target identity and the exit code. They never
+  name a credential source or a path the tool created, except an unremoved file (§5.8.3).
+- **Verification status:** `NOT IMPLEMENTED`. Two behaviours need a test on the validated host:
+  that a nonexistent `PGPASSFILE` with `--no-password` fails instead of prompting, and that the
+  §5.8.8 variable set is complete for `pg_dump`/`pg_restore` on Windows.
+
+#### 5.8.8 Child-process environment (Task 05C)
+
+The child environment is built from an empty base. It is not the parent's environment with a few
+entries removed, because a removal list goes stale and because a parent environment can hold
+secrets the tool never sees.
+
+**Passed (allowlist):**
+
+- `PATH` — needed to resolve `pg_dump`/`pg_restore` and their DLLs. The executable is resolved
+  to an absolute path before the child starts.
+- `SYSTEMROOT` and `WINDIR` on Windows — required by the loader.
+- `PGPASSFILE` — set by the tool to the §5.8.3 file (M1) or to a nonexistent path (M2).
+- `PGAPPNAME` — a fixed, non-secret label, so a server-side session can be identified.
+
+No locale, timezone or client-encoding variable is passed; the tool fixes its own decoding.
+
+**Never passed, even when the parent has them:** `PGPASSWORD`, `PGSERVICE`, `PGSERVICEFILE`,
+`PGHOST`, `PGHOSTADDR`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGOPTIONS`, `PGSSLMODE`, `PGSSLCERT`,
+`PGSSLKEY`, `PGSSLROOTCERT`, `PGSSLCRL`, `PGSSLCRLDIR`, `PGSSLNEGOTIATION`, `PGREQUIRESSL`,
+`PGCHANNELBINDING`, `PGGSSENCMODE`, `PGKRBSRVNAME`, `PGTARGETSESSIONATTRS`, `PGCONNECT_TIMEOUT`,
+`PGCLIENTENCODING`, `PGTZ`, `PGDATESTYLE`, `PGSYSCONFDIR`, and any other variable whose name
+starts with `PG`.
+
+- **Why this matters:** libpq falls back to these variables for any parameter missing from the
+  conninfo. An inherited `PGDATABASE` or `PGPORT` could silently change the target; an inherited
+  `PGPASSFILE` or `PGSERVICEFILE` could supply another credential. The identity is therefore
+  carried in the argument conninfo (host, port, dbname, user, `sslmode`, `options`), and no
+  connection parameter is left to a variable.
+- **Not relying on precedence:** libpq gives conninfo parameters priority over environment
+  variables, but the design does not depend on that rule. The variables are absent.
+- **No secret in `argv`:** the conninfo holds no password. The only secret reaches the child
+  through the `PGPASSFILE` file.
+- **Verification status:** `NOT VERIFIED` until an offline test runs the tool with a
+  deliberately wrong parent `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, and
+  shows that the child ignores all of them and that `pg_dump --version` still runs. The set
+  above must then be shown to be sufficient on the validated Windows host.
+
+#### 5.8.9 Summary of the rules
+
+1. **No DSN in `argv`.** Neither tool accepts `--target-dsn`, `--password`, or any equivalent.
+2. **Target source.** The restore target comes from an environment variable
+   (`ATTENDANCE_RESTORE_TARGET_DATABASE_URL`, proposed name) or from a target file named by
+   `--target-file PATH`. Both are proposals; the name is not an existing contract and
+   `.env.example` documents it only in the implementation task. The value read from that
+   source is data item 1 (§5.8.1): it may carry a password and is never printed, logged, or
+   copied into any structure that is printed or serialized.
+3. **Non-secret parameters.** Because the target is not in `argv`, all connection parameters
+   (host, port, dbname, user) come from the same environment variable or target file. Nothing
+   in `argv` is used to build a connection string. The target file must be a regular file,
+   not a symbolic link, junction or reparse point, not a directory, and not readable by other
+   accounts; otherwise it is refused (exit 2).
+4. **Secret resolution and handoff (corrected by Task 05B; SSL separation in Task 05C).** The
+   password is never taken from the sanitized representation (§5.8.1). It is read once from
+   the original source (§5.8.2) and handed to the subprocess only through a protected
+   temporary libpq password file (§5.8.3). The file carries the database password only; a
+   target that needs an SSL private-key password is refused (§5.8.6). The file is created with
+   restrictive permissions and verification, contains one escaped
+   `host:port:dbname:user:password` line, is passed by path through `PGPASSFILE`, is removed in
+   a `finally` block, and is never printed. If secure creation or permission verification
+   fails, the tool refuses before any subprocess starts (§5.8.4).
+5. **Residual risk (documented, not hidden).** A hard process kill (`TerminateProcess`,
+   container stop, power loss) cannot run cleanup and can leave the file behind. Task 03
+   observed that a Windows console control event terminates the application with exit code 3
+   rather than a Python-level clean exit, so cleanup must not rely on signal handlers alone.
+   Mitigation: the file exists only for the subprocess lifetime; the tool reports an
+   unremoved file path so an operator can delete it; the implementation must also refuse to
+   start if it cannot create the file safely.
+6. **No interactive prompt in unattended runs.** Subprocesses are invoked with
+   `--no-password` (`-w`) so a missing credential fails immediately instead of waiting on a
+   prompt.
+7. **Explicitly rejected alternatives.** Password in `argv`; password in an inherited
+   environment variable that the tool does not own (e.g. a long-lived `PGPASSWORD` in the
+   shell); base64 or obfuscated passwords; writing the password into the manifest, log, or
+   backup directory.
+8. **Alternative mechanism.** If the owner prefers a different secure mechanism (e.g. an
+   existing Windows credential store or a pre-provisioned `.pgpass` owned by the operator),
+   it must be approved before implementation and must satisfy FR-9 and FR-11.
+
+The `PGPASSWORD` variable is therefore **not** the proposed default. It appears in this
+document only as a rejected option and as a fallback the owner may choose explicitly. The
+§5.8.1–§5.8.8 are the authoritative description of the four data items, the secret-resolution
+sequence, the password-file rules, the SSL separation, the credential modes, the child
+environment and the refusal behavior; §5.8.9 is a summary and adds no rule of its own.
+
+### 5.9 Restore-target authorization (Task 05A, extended by Task 05C — proposed, requires owner approval)
+
+Comparing the target with the application and test DSNs is necessary but not sufficient. A
+database with a different name is not thereby disposable: it may be a second application
+database, a colleague's working copy, or a production instance that is simply not configured
+in this environment.
+
+The corrected policy is a set of cumulative gates. All must pass, in this order.
+
+1. **Positive identification.** The target DSN must parse and produce a non-`None`
+   `normalized_target_identity`. `None` (missing dbname or host, `hostaddr`/`service`
+   rerouting, unparseable port) is a refusal, never a pass (FR-14).
+2. **Protection of configured databases.** The normalized target must differ from the
+   normalized identities of `ATTENDANCE_DATABASE_URL`, `ATTENDANCE_TEST_DATABASE_URL` and
+   `ATTENDANCE_TIER2_CLEANUP_DATABASE_URL`. If any configured DSN cannot be normalized, the
+   restore is refused (fail closed), matching the migration CLI.
+3. **Allowlist membership (new).** The normalized `(dbname, host, port)` tuple must exactly
+equal an entry in an owner-maintained disposable-target allowlist whose ownership, change
+process, integrity and read rules are in §5.9.1, §5.9.2, §5.9.4 and §5.9.5. The allowlist:
+   - is a plain text or JSON file whose path is passed with `--allowlist PATH` (a path is not
+     a secret, so `argv` is acceptable here);
+   - contains only normalized identities the owner has declared disposable;
+   - is **not** created, edited, or inferred by either tool;
+   - must not contain any entry equal to the application, test or teardown identity — the
+     tool refuses to run if it does, so the allowlist can never authorize a protected target;
+   - is a new mechanism: it does not exist in the repository today and needs owner approval.
+4. **Host scope.** For the initial version the target host must be the local server token
+   produced by `normalized_target_identity`. A remote target is refused unless the owner
+   approves remote restore explicitly.
+5. **Empty-target verification.** After connecting, the tool verifies the target's objects
+   against the exact allowed set in §5.10.1. Any object outside that set, or any doubt, is a
+   refusal.
+6. **Operator confirmation.** The tool prints the sanitized identity as
+   `dbname@host:port` and requires `--confirm-target dbname@host:port` with a byte-for-byte
+   match. A mismatch is a refusal. `--dry-run` prints the same string and performs no
+   restore.
+7. **Exclusive-access precondition (new in Task 05B).** The tool refuses (exit 3) when
+   `pg_stat_activity` shows another backend on the target (§5.10.2). Its output states that
+   exclusivity is an operator precondition, not a guarantee.
+
+No gate may be skipped, combined, or disabled by a flag. There is no `--force`, no
+`--allow-non-empty`, no `--skip-checks`, and no environment variable that weakens these gates.
+A missing allowlist file, an empty allowlist, an unreadable or malformed allowlist, an
+allowlist that violates §5.9.2, or a duplicated or ambiguous entry is a refusal (exit 2), not
+a warning.
+
+#### 5.9.1 Allowlist ownership and authorization (Task 05B; rewritten by Task 05C)
+
+**Administrative identity (Task 05C).** The allowlist is created, replaced and modified only
+by a named administrative account, one that the operator uses for administration and never for
+running the application or the backup/restore tools. The deployment owner authorizes that
+account. No person is named here; the runbook names the account.
+
+**Runtime identity.** The tools run as a different, less privileged account: the account that
+runs the application and the tests. That account has **read-only** access to the allowlist and
+no write access to its directory or to any parent directory in the protected chain.
+
+**Are the identities distinct?** Yes, and the requirement is explicit: if the tool runs as the
+same account that may edit the allowlist — including an administrator account used
+interactively — then the allowlist is **not** an authorization source for that run. The tool
+detects the case it can detect (the running identity owns the file, or the platform reports
+write access for it) and refuses (§5.9.2 check 9). It cannot detect every administrative
+equivalence, which is why the separation is a deployment requirement and an owner decision
+(§15 item 12).
+
+**How the separation is established.** On POSIX: a dedicated owner or group on the file and
+its directory, with mode bits that deny group/other write and deny write to the runtime
+account. On Windows: an access-control entry that grants the runtime account read and denies
+write, delete, rename and take-ownership. Windows ACL creation and verification remain
+`NOT VERIFIED` in this repository, so on Windows the tool refuses the restore rather than
+accepting an administrative promise (§5.9.2 check 9, §5.9.3).
+
+**Approval of changes.** Each change is approved by the deployment owner through the process in
+§5.9.4. Neither tool can approve a change, and no option exists for that (`--add-target`,
+`--approve-target` and equivalents are absent).
+
+**Where the boundary actually comes from.** From the operating system's access control on the
+file, its directory and the parent path — not from the file being outside the project tree.
+Location helps, but a path the runtime account can rename or replace is not a boundary.
+
+**Location.** The file lives outside the project tree, in an administrator-controlled
+directory with a protected parent chain, and its path is recorded in the runbook. A path inside
+the project tree requires explicit owner approval, because the application account can normally
+write there.
+
+**Tools never write it.** No create, append, repair, rewrite, normalize-in-place, temporary
+copy, replace or delete. A run that needs an unlisted target stops and reports that the
+owner must add it.
+
+**Auditability.** Each change is a deliberate, reviewable owner action. §5.9.4 defines the
+review record and the kept copy. No automated audit trail exists today, and none is claimed.
+
+#### 5.9.2 Allowlist integrity checks (Task 05B; strengthened by Task 05C — fail closed, before any connection)
+
+Each check below is a refusal (exit 2), not a warning, and each runs before any connection to
+the target:
+
+1. **Missing argument or missing file.** `--allowlist` is required; an absent file is a
+   refusal.
+2. **Unexpected file type.** A directory, device, FIFO, socket or other non-regular file is
+   refused. On Windows a reparse point (symlink or junction) is refused; on POSIX a symbolic
+   link is refused, including a symlinked parent component that changes the resolved path.
+3. **Path resolution.** The path is resolved to an absolute real path first. A path that
+   escapes its documented location through `..`, a symlinked component, or a relative path
+   resolving outside the owner directory is refused.
+4. **Empty or whitespace-only content** is refused.
+5. **Malformed content.** A line that is not a valid normalized identity, an unknown field, a
+   duplicate key, a trailing partial line, or invalid UTF-8 is refused. The parser is strict:
+   one unacceptable line makes the whole file invalid.
+6. **Duplicate or conflicting entries.** The same normalized identity twice, or one identity
+   written in two representations that normalize to the same tuple, is refused.
+7. **No usable entries.** Zero entries after parsing is refused (implied by 4 and 5, restated
+   for clarity).
+8. **Protected identity present.** Any entry equal to the normalized application, test or
+   teardown identity makes the whole file invalid, and the tool refuses before it prints any
+   target identity.
+9. **Ownership and permission evidence (strengthened in Task 05C).** Each condition below is a
+   refusal (exit 2):
+   - the file is writable by group or others, or its directory (or a parent in the protected
+     chain) is writable by group or others (POSIX `st_uid`, `st_gid`, mode bits);
+   - the running identity **owns** the file, or the platform reports that the running identity
+     can write, delete, rename, replace or take ownership of it, or of its directory, or of a
+     parent in the chain. A POSIX group/other write-bit check alone is **not** enough, because
+     the file's owner can always change it;
+   - the file or directory owner is not the administrative identity recorded for this
+     deployment, where the platform reports an owner;
+   - the directory chain contains a component writable by the runtime identity.
+   On Windows, a verified ACL is required for the same conclusion. This repository has no
+   mechanism today that creates and then **reads back** that ACL from Python, so the Windows
+   case is `NOT VERIFIED` and the tool **refuses the restore**. An administrative promise is not
+   accepted in place of verification: restore does not run on Windows until an ACL mechanism is
+   implemented and tested (§15 item 12).
+10. **Unreadable or changing file.** An I/O error, a short read, or content that changes
+    between two reads (one read, then length and SHA-256 computed in the same pass and
+    re-checked) is refused.
+
+**Remaining limitation, stated plainly.** A plain file in a directory that the running
+account can write is not an authorization boundary. If the deployment cannot guarantee that
+the application and CLI account has no write access to the allowlist and its directory — and
+Windows ACL verification is `NOT VERIFIED` today — the allowlist reduces the chance of an
+accident but does not stop a deliberate attacker who already runs code as that account. That
+limitation is **open**: the prerequisite is a secure administrative deployment mechanism
+approved by the owner (§15 item 12). On Windows, and on any deployment where the checks in
+check 9 cannot be completed, the tool refuses the restore instead of running with a weaker
+guarantee. On POSIX the checks are reported, and the tool states which ones it could not
+verify; a check it could not perform is a refusal, never a pass (§NFR-6).
+
+#### 5.9.3 Identity matching (Task 05B)
+
+- Comparison uses `src.db_target.normalized_target_identity` on both sides; never raw string
+  comparison of two DSNs.
+- The compared tuple is `(dbname, host, port)` exactly as that function returns it: `dbname`
+  as written, `host` lower-cased with the four local aliases collapsed to `_local_server_`,
+  and `port` as an integer with libpq's default 5432 applied.
+- Nothing else is normalized. `dbname` is not lower-cased (connection database names are
+  case-sensitive), a trailing dot is not stripped from a host name, and `db.example.com` and
+  `db.example.com.` are not treated as equal. Different spellings do not match by accident.
+- The allowlist stores exactly that tuple form, `dbname@host:port`, with `_local_server_` for
+  the local server, so an entry compares byte-for-byte after normalization.
+- `user` is excluded from identity: different credentials never make a different database, and
+  a user name is never accepted as a tie-breaker.
+- An identity that the function returns as `None` — missing `dbname` or `host`, `hostaddr` or
+  `service` rerouting, unparseable or out-of-range port — is a refusal for the target and for
+  any allowlist entry.
+- The `--confirm-target` string is the same `dbname@host:port` text. It is an operator
+  safeguard against a mistaken target. It is **not** proof that the target is safe, it is not
+  an authorization mechanism, and it never replaces a gate.
+
+#### 5.9.4 Allowlist change process (Task 05C — not implemented)
+
+The owner performs each step; no tool in this repository performs any of them.
+
+1. **Create or update away from the live path.** The administrator writes the new content to a
+   new file in the same protected directory, with the final ownership and permissions set
+   before the file is visible under the live name.
+2. **Validate before promoting.** The administrator checks the same rules the tool checks
+   (§5.9.2): regular file, no duplicates, no protected identity, every line a normalizable
+   `dbname@host:port` identity.
+3. **Replace atomically.** The file is replaced on the same volume in one operation
+   (`os.replace` on POSIX; `ReplaceFile`/`MoveFileEx` with replace semantics on Windows), so no
+   reader can see a partially written file. A truncate-and-rewrite of the live file is not
+   permitted.
+4. **Review and record.** The change is reviewed by the owner and recorded in a change log
+   outside this repository: date, administrator, reason, added and removed identities, and the
+   SHA-256 of the new file.
+5. **Keep the previous copy.** The replaced file is retained as an administrative copy (for
+   example `allowlist.previous`) in the same protected directory, for rollback and comparison.
+   The tools never read this copy; only the live path is an authorization source.
+6. **Detect change during a run.** If the file changes between the first read and the final
+   recheck, the run is refused (exit 2) and the operator is told to confirm which version is
+   current. The tool does not merge, retry or "use the newest".
+
+These procedures are proposals. Nothing here is automated, and nothing is executed by Task 05C.
+
+#### 5.9.5 Allowlist read integrity and TOCTOU (Task 05C)
+
+A single hash, or a single read, does not stop a time-of-check/time-of-use change. The design
+orders the steps so the window is as small as the platform allows, and it states what is left
+over.
+
+1. **Open safely.** The path is resolved first, then the file is opened **without following
+   links**: `O_NOFOLLOW` with `O_CLOEXEC` on POSIX; on Windows, a handle opened with reparse
+   points not followed (`FILE_FLAG_OPEN_REPARSE_POINT`) and then checked to be a regular file.
+   A link, junction or reparse point in the final component is a refusal, in addition to
+   §5.9.2 check 2.
+2. **Pin the opened object.** The tool reads the identity and metadata of the **open handle**,
+   not of the path: device and inode on POSIX; volume serial and file ID on Windows. It also
+   takes size, modification time and, where available, the owner and permission data.
+3. **Read from that handle.** The content, its length and its SHA-256 come from the same handle.
+   The file is read once; no second open is used to validate the first.
+4. **Validate content.** §5.9.2 checks 4–8 and §5.9.3 matching run on that content.
+5. **Recheck before use.** Immediately before the connection, the tool re-stats the path and
+   compares device/inode (or file ID), size and modification time with step 2. A difference is
+   a refusal (exit 2).
+6. **Keep the identity, not just the name.** After the recheck, the restore uses the already
+   validated identity and the already validated allowlist content. It does not re-read the
+   file later in the run.
+
+**What this guarantees:** the content the tool validates is the content of the object it
+opened, and that object was still at the path at the recheck. A replacement between the
+recheck and the restore is not detectable by the tool alone.
+
+**What remains a deployment prerequisite:** protection of the directory (and its parents) so
+that the runtime identity can neither replace nor redirect the file (§5.9.1, §5.9.2 check 9).
+With that protection the remaining window is not available to the runtime identity. Without it,
+TOCTOU cannot be excluded, and the restore is refused rather than described as safe. Windows
+handle-identity behaviour is `NOT VERIFIED` here, so Windows restore stays refused until it is
+tested.
+
+### 5.10 Empty restore target and isolation (Task 05B — proposed, requires owner approval)
+
+#### 5.10.1 Definition of an acceptable empty target
+
+A newly created PostgreSQL database is not empty in the raw object sense: it always contains
+the system catalogs, the `public` schema and the `plpgsql` extension. "Zero objects" would
+therefore reject a legitimate fresh database. The acceptable object set is enumerated.
+
+**Allowed in the target — nothing else:**
+
+- System schemas `pg_catalog`, `information_schema`, `pg_toast`, and their objects.
+- The `public` schema itself, with no objects inside it.
+- The `plpgsql` extension, which PostgreSQL installs by default and requires.
+- Default privileges, default tablespaces, and the database's own `pg_database` row.
+
+**Refusal conditions. Any one is exit 2, before the restore starts:**
+
+- Any relation in a non-system schema: table, partitioned table, view, materialized view,
+  foreign table, sequence, index other than a system index, or composite type.
+- Any non-system schema other than `public`.
+- Any object inside `public`.
+- Any installed extension other than `plpgsql`.
+- Any large object (`pg_largeobject_metadata` not empty).
+- Any application table by name, with or without rows: `users`, `sessions`, `employees`,
+  `schema_version`.
+- "Tables exist but are empty" — refused, because a non-system table exists. An empty table
+  is not an empty database.
+- Any event trigger, publication, subscription, or logical replication slot on the database.
+- The target is `template0`, `template1` or `postgres`, or its `pg_database.datistemplate` is
+  true.
+- The target cannot be enumerated: a query error, a missing privilege, a statement timeout, or
+  an unreadable catalog is a refusal, never a pass.
+- Another backend is connected to the target (§5.10.2).
+
+The check runs as one read-only `REPEATABLE READ` snapshot so all catalog reads agree. It takes
+no lock on any user object, and it creates nothing.
+
+#### 5.10.2 Isolation from concurrent clients
+
+A successful emptiness check is a point-in-time observation. Another session can create a
+table between the check and `pg_restore`. PostgreSQL offers no supported mechanism that gives
+one session exclusive write control over a whole database for a multi-statement restore
+window; `pg_restore --single-transaction` makes the restore atomic but does not stop other
+sessions from writing. This design therefore does **not** claim that a query, a confirmation
+prompt, or an application-level check removes the race.
+
+Required precondition (owner administrative step, verified where the platform allows):
+
+1. The owner provisions a **fresh** database for the restore and keeps it unused: no
+   application connection string points at it and no test or colleague session uses it.
+2. The owner runs `REVOKE CONNECT ON DATABASE <target> FROM PUBLIC` and grants `CONNECT` only
+   to the restore role, so an unrelated role cannot attach. This is defence in depth, not a
+   guarantee: the database owner and superusers can still connect.
+3. Immediately before the restore the tool queries `pg_stat_activity` for other backends on
+   the target and refuses with exit 3 (contention) if any are present.
+4. The tool states in its output that exclusivity is an operator precondition, not a
+   guarantee.
+
+**Residual limitation.** A session that connects after step 3, or during `pg_restore`, is not
+detected. A target damaged by that interference is preserved, not repaired. Automatic
+cleanup, retry, drop or recreate stay prohibited (FR-7, FR-14, §5.10.3).
+
+**Unresolved prerequisite (§15 item 13).** If the owner requires a hard exclusivity
+guarantee, no evidence available today shows a supported mechanism that provides it for a
+multi-statement `pg_restore`. Approaches to evaluate in a later task: an isolated disposable
+instance that only the restore process can reach (the Task 03 pattern), or accepting the
+administrative precondition above. Until the owner decides, the restore is described as safe
+**only under the documented precondition**, and this gap stays open.
+
+#### 5.10.3 Failure behavior (unchanged, restated)
+
+No `DROP DATABASE`, no `DROP SCHEMA`, no `TRUNCATE`, no deletion of application rows, no
+`CREATE DATABASE` rollback, no force or overwrite flag, and no automatic cleanup of a
+partially restored target. After a failed or interrupted restore the tool reports the target
+as possibly partial and stops. The operator must assess the target and provision a new clean
+target before another attempt. The used target stays on the allowlist until the owner removes
+it; the tools never edit the allowlist.
+
+### 5.11 Backup artifact immutability (Task 05B — proposed, requires owner approval)
+
+The earlier draft contained an `--overwrite` argument that "allows writing into an existing
+non-empty destination", while other sections said a completed artifact is never overwritten
+and a collision is rejected. Both rules cannot hold. The corrected policy:
+
+1. A completed backup artifact — the dump plus its manifest — is **immutable**.
+2. An existing artifact is **never overwritten, replaced or merged**. There is no
+   `--overwrite` and no `--force`, and no environment variable permits writing into a
+   non-empty destination.
+3. `--destination` must be absent or empty when the backup starts. A non-empty destination is
+   refused (exit 2) and nothing inside it is touched.
+4. Unique names are the supported way to keep several backups: one directory per backup,
+   named by the operator or by a documented timestamp scheme, for example
+   `backups/attendance-2026-12-09T101500Z/`.
+5. The tool writes into a staging subdirectory it creates for this run (for example
+   `.incomplete-<random>` inside the destination) and promotes the artifact into place only
+   after verification. Promotion fails rather than overwrites when the final name exists.
+6. A staging directory left by a **previous, interrupted** run is never adopted, deleted or
+   reused: the tool refuses (exit 2) and reports its path so the operator can inspect and
+   delete it deliberately.
+7. On its own failure the tool removes only the files it created in this run and never writes
+   a manifest, so an incomplete backup is never mistaken for a complete one.
+8. A future overwrite capability, if the owner wants one, is a separate owner decision
+   (§15 item 14) and is not part of this design.
 
 ---
 
@@ -229,15 +938,28 @@ embeddings."
 
 | Decision | Proposed default | Evidence | Status |
 |---|---|---|---|
-| Retention policy | 7 daily / 4 weekly / 3 monthly | Proposed policy | Requires owner confirmation |
-| Encryption at rest | Encrypted outside approved protected temp location; key separate | Security recommendation | Requires owner confirmation (missing dependency) |
+| Retention policy | 7 daily / 4 weekly / 3 monthly; no pruning | Proposed policy | Requires owner confirmation |
+| Encryption approach | **Option A (mandatory) or Option B (deferred with written acceptance)** — no default chosen | §5.2 | **REQUIRES OWNER DECISION** |
+| Encryption mechanism/dependency (only if Option A) | None proposed; owner must approve | No existing dependency | **REQUIRES OWNER DECISION** |
 | Scheduling | Manual CLI initially | Proposed scope | Requires owner confirmation |
-| Offsite storage | Deferred; local destination initially | Proposed scope | Requires owner confirmation |
+| Offsite storage | Prohibited until encryption is accepted | Proposed scope | Requires owner confirmation |
 | Dump scope | Full metadata DB; excludes file-level artifacts | Architecture evidence | Requires owner confirmation |
 | Version policy | PostgreSQL 18.x only; cross-major prohibited | Task 03 evidence (18.6) | Requires owner confirmation |
 | Roles/grants handling | Separate procedure; not in initial dump | PostgreSQL recovery analysis | Requires owner confirmation |
-| Restore target | Empty disposable database only | Safety recommendation | Requires owner confirmation |
-| Encryption dependency | Owner must approve a cryptography dependency or external tool | No existing dependency | Requires owner confirmation |
+| Restore target | Empty database only; no override | Safety requirement | Requires owner confirmation |
+| Restore authorization | Allowlist + identity confirmation + empty-target check + exclusive-access precondition | §5.9 (new mechanism) | **REQUIRES OWNER APPROVAL** |
+| Target DSN source | Environment variable or target file; never `argv` | §5.8 | **REQUIRES OWNER APPROVAL** |
+| Credential handoff | Temporary restricted libpq password file via `PGPASSFILE`; secret read from the original source only | §5.8.1–§5.8.4 (new mechanism) | **REQUIRES OWNER APPROVAL** |
+| Allowlist file format and location | Plain text/JSON normalized identities; owner-maintained | §5.9 (new mechanism) | **REQUIRES OWNER APPROVAL** |
+| Allowlist ownership and change process | Owner-only administrative edits outside both tools; no CLI write path | §5.9.1 (new mechanism) | **REQUIRES OWNER APPROVAL** |
+| Allowlist integrity verification | Fail-closed file-type, path, content, duplicate, protected-entry and permission checks; Windows ACL `NOT VERIFIED`, so restore is refused there until a verified mechanism exists | §5.9.2 (new mechanism) | **REQUIRES OWNER APPROVAL — Windows restore refused** |
+| Allowlist identity separation | Administrative identity edits the file; the tool identity has read-only access and cannot replace, rename, delete or redirect it (§5.9.1) | Safety requirement (new in Task 05C) | **REQUIRES OWNER APPROVAL — mechanism does not exist today** |
+| Allowlist TOCTOU handling | Open without following links, pin the opened file's identity, validate content from that handle, recheck metadata (§5.9.5) | Safety requirement (new in Task 05C) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
+| SSL credentials | Database password and `sslpassword` handled separately; a target that requires `sslpassword` is refused (§5.8.6) | No existing mechanism in the repository | **REQUIRES OWNER DECISION — no `sslpassword` mechanism proposed** |
+| Child-process environment | Empty base plus an explicit variable allowlist; all `PG*` variables removed (§5.8.8) | libpq environment fallback documented by PostgreSQL | **REQUIRES OWNER APPROVAL — needs host verification** |
+| Restore isolation | Fresh unused target, `REVOKE CONNECT` defence in depth, pre-restore `pg_stat_activity` check; no exclusivity guarantee | §5.10.2 (new mechanism) | **UNRESOLVED — owner must choose an approach** |
+| Empty-target definition | Enumerated allowed object set (system catalogs, `public` schema with no objects, `plpgsql`) | §5.10.1 (new in Task 05B) | Requires owner confirmation |
+| Completed backup artifacts | Immutable; non-empty destination refused; no overwrite option | §5.11 (new in Task 05B) | Requires owner confirmation |
 
 No decision is marked APPROVED. All are proposals.
 
@@ -253,47 +975,64 @@ No decision is marked APPROVED. All are proposals.
 |---|---|---|
 | `--destination DIR` | Yes | Explicit backup destination directory |
 | `--label TEXT` | No | Optional human-readable label recorded in the manifest |
-| `--overwrite` | No | Allow overwriting an existing non-empty destination |
 | `--dry-run` | No | Validate configuration and target without dumping |
 | `--json` | No | Emit machine-readable summary |
+
+No argument accepts a DSN, user, or password. There is **no** `--overwrite`, no `--force`,
+and no option that permits writing into a non-empty destination: a completed artifact is
+immutable (§5.11). To keep several backups, use a new directory for each one.
 
 ### 7.2 Design
 
 - **Configuration and DSN resolution:** read `ATTENDANCE_DATABASE_URL` via
-  `src.config.load_settings()`; refuse if unset (exit 2). No default DSN.
+  `src.config.load_settings()`; refuse if unset (exit 2). No default DSN, no `argv` DSN.
 - **Backup destination validation:** the destination must be an explicit, absolute or
   project-relative path; the tool refuses a destination that is empty/unset, resolves to
-  the project root or `DATA_DIR`, or escapes via `..`/symlink. The destination is created if
-  absent; an existing non-empty destination requires `--overwrite`.
+  the project root or `DATA_DIR`, or escapes via `..`/symlink (§9). The destination is created
+  if it is absent. An existing **non-empty** destination is refused (exit 2) and nothing in it
+  is modified. A destination that already contains a manifest or a staging directory from an
+  earlier run is refused even when its own entry count looks empty (§5.11.3, §5.11.6).
 - **Database target validation:** parse the DSN with `src.db.parse_dsn`; record dbname/host/port
   only. Refuse if the DSN is missing, malformed, or ambiguous (exit 2).
 - **PostgreSQL client executable discovery:** locate `pg_dump` on `PATH` (and a configured
   override env var, e.g. `PG_DUMP_PATH`, if the owner approves). Fail with a clear, sanitized
   message if not found (exit 2).
-- **Secure credential handling:** credentials are passed to `pg_dump` via the `PGPASSWORD`
-  environment variable (or a temporary connection file) in the subprocess environment, never
-  on the command line. The subprocess environment is constructed explicitly and does not
-  inherit unrelated secrets.
+- **Secure credential handling:** the DSN is read from `ATTENDANCE_DATABASE_URL` into a local
+  variable (data item 1), never into settings, a log or a manifest. The sanitized mapping comes
+  from `src.db.parse_dsn` (data item 2). The database password is read separately from item 1
+  (§5.8.2) and written to a protected temporary libpq password file (§5.8.3), which reaches
+  `pg_dump` only through `PGPASSFILE`. The mode is fixed before the subprocess starts: M1 or M2
+  (§5.8.7). A DSN that carries `sslpassword` is refused (exit 2), because no supported
+  mechanism supplies it (§5.8.6). The `pg_dump` argument vector carries a password-free conninfo
+  built from item 2 with `password` and `sslpassword` removed, and the child environment is
+  built from an empty base (§5.8.8).
 - **Backup format:** custom format (`-Fc`) by default for compactness and parallel restore;
   directory format (`-Fd`) as an option for very large databases.
-- **Temporary-file handling:** dump to a temporary file within the destination's filesystem,
-  then atomically rename into place. On interruption, the temporary file is removed and no
-  partial artifact is reported as complete.
+- **Encryption:** the initial version writes unencrypted artifacts. Whether that is acceptable
+  is the owner's decision under §5.2; the tool makes no encryption claim either way.
+- **Temporary-file handling:** dump into a staging subdirectory that this run creates inside
+  the destination, then promote the artifact into place after verification. Promotion fails
+  rather than overwrites when the final name exists. On interruption only this run's files are
+  removed, and no partial artifact is reported as complete (§5.11.5–§5.11.7).
 - **Artifact integrity checks:** after `pg_dump` exits 0, run a verification step
   (`pg_restore --list` for custom format, or file checks) and compute SHA-256 of every
   artifact. Write the manifest only after verification succeeds.
 - **Metadata manifest:** JSON file recording server version, client version, timestamp (UTC),
   schema version (queried read-only from the database), database name, host/port (sanitized),
-  artifact list with sizes and SHA-256, and format.
+  artifact list with sizes and SHA-256, format, and whether the artifact is encrypted (always
+  `false` in the initial version).
 - **Sanitized output:** only dbname/host/port, counts, sizes, hashes, and status. Never
-  credentials, DSNs, or personal data.
+  credentials, DSNs, password-file paths (except an unremoved-file warning), or personal data.
 - **Exit-code contract:** §11.
-- **Failure and interruption behaviour:** on any failure, the destination is left in a state
-  where no artifact is reported as complete; partial files are removed or clearly marked
-  incomplete; the manifest is not written.
+- **Failure and interruption behaviour:** on any failure, no artifact is reported as complete;
+  only the files this run created are removed; the manifest is never written; a staging
+  directory from a previous run is left untouched and reported (§5.11.6); the temporary
+  password file is removed, and a removal failure is reported by path without its contents.
 
 The design prevents accidental backup of an unintended database by requiring an explicit DSN
-(no default) and by recording and displaying the sanitized target before dumping.
+(no default) and by recording and displaying the sanitized target before dumping. It prevents
+accidental destruction of an earlier backup by refusing any non-empty destination and by never
+replacing an artifact (§5.11).
 
 ---
 
@@ -306,10 +1045,17 @@ The design prevents accidental backup of an unintended database by requiring an 
 | Argument | Required | Description |
 |---|---|---|
 | `--backup DIR` | Yes | Backup directory containing the manifest and artifacts |
-| `--target-dsn DSN` | Yes | Explicit target database DSN (must be distinct from application and test DSNs) |
-| `--verify-only` | No | Validate artifacts and manifest without restoring |
+| `--target-file PATH` | Conditional | File containing the target conninfo; required when `ATTENDANCE_RESTORE_TARGET_DATABASE_URL` is unset |
+| `--allowlist PATH` | Yes | Owner-maintained disposable-target allowlist (§5.9) |
+| `--confirm-target IDENTITY` | Yes (unless `--dry-run`/`--verify-only`) | Must equal the printed `dbname@host:port` exactly |
+| `--verify-only` | No | Validate artifacts, manifest and target gates without restoring |
 | `--dry-run` | No | Validate configuration, target safety and compatibility without restoring |
 | `--json` | No | Emit machine-readable summary |
+
+There is **no** `--target-dsn`, no `--allow-non-empty`, no `--force`, and no
+`--skip-checks`. A DSN, user, password, or secret is never accepted in `argv`. An `--allowlist`
+that fails any check in §5.9.2 is refused before any connection. There is no option that adds
+or approves an allowlist entry.
 
 ### 8.2 Design
 
@@ -319,45 +1065,119 @@ The design prevents accidental backup of an unintended database by requiring an 
   exists, is non-empty, and matches its recorded SHA-256. Refuse on any mismatch (exit 6).
 - **PostgreSQL version compatibility checks:** compare the manifest's server major version
   with the target server's major version; refuse on mismatch (exit 7).
-- **Explicit target database selection:** the target DSN is a required argument; there is no
-  default.
-- **Strong target-safety checks:** reuse `src.db_target.normalized_target_identity` to
-  ensure the target is not the configured application database, not the configured test
-  database, and not ambiguous. Refuse otherwise (exit 2). Additionally, verify the target
-  database is empty (no user tables) or require an explicit `--allow-non-empty` flag that is
-  documented as dangerous. **No force flag bypasses target-safety checks.**
-- **Credential handling:** same as backup (subprocess environment, never command line).
+- **Explicit target identification:** the target comes from
+  `ATTENDANCE_RESTORE_TARGET_DATABASE_URL` or `--target-file`; there is no default and no
+  localhost fallback. If both are set and disagree, the restore is refused (exit 2).
+- **Target authorization:** apply every gate in §5.9 in order — positive identification,
+  distinctness from all configured DSNs, allowlist membership, local-host scope, empty-target
+  verification, operator confirmation, exclusive-access precondition. Any failure is exit 2,
+  except a foreign backend on the target, which is exit 3.
+- **Empty-target requirement:** after connecting, the tool refuses unless the target's objects
+  are within the exact allowed set of §5.10.1. "No user tables" alone is not the test: a
+  surviving schema, sequence, extension, large object or migration table is also a refusal.
+  Ambiguous state (a query error, an insufficient privilege to enumerate objects, a template
+  database) is a refusal. There is no override of any kind. The tool never drops or recreates
+  the database and never issues `DROP`, `TRUNCATE`, or `CREATE DATABASE`.
+- **Isolation precondition:** before the restore the tool checks `pg_stat_activity` for other
+  backends on the target and refuses (exit 3) when any exist. It states in its output that
+  exclusivity is an operator precondition, not a guarantee (§5.10.2).
+- **Credential handling:** as in §5.8. The target value is read once into a local variable;
+  the sanitized mapping comes from `parse_dsn`; the database password is read separately from
+  the original value (§5.8.2). `pg_restore` receives a password-free conninfo in its argument
+  vector, and the password only through `PGPASSFILE`, and is invoked with `--no-password`. A
+  target that needs `sslpassword` is refused (§5.8.6); the child environment is built from an
+  empty base (§5.8.8).
 - **Restore execution:** invoke `pg_restore` against the target; capture exit status; refuse
-  to proceed if the restore reports errors.
+  to proceed if the restore reports errors. `--exit-on-error` (`-e`) is required so a partial
+  restore is detected rather than ignored.
 - **Post-restore validation:** run the minimum checks in §10. Refuse (exit 8) if any fail.
 - **Sanitized output:** only target dbname/host/port, counts, status. Never credentials.
 - **Exit-code contract:** §11.
-- **Failure and interruption behaviour:** on failure, the tool reports the state and leaves
-  the target database for inspection; it does not attempt automatic cleanup or rollback.
+- **Failure and interruption behaviour:** on failure, the tool reports that the target state
+  may be partial and leaves the target for inspection. It does not attempt automatic cleanup,
+  rollback, drop, or retry. The temporary password file is still removed.
 
-The initial restore design never silently overwrites an existing database.
+### 8.3 Credential resolution sequence (Task 05A; corrected by Task 05B)
+
+1. Resolve the raw target value (data item 1) from the environment variable, else from
+   `--target-file`. If neither exists, exit 2. If both exist and normalize differently, exit 2.
+   The value is kept in a local variable and never placed in settings, a log or a manifest.
+2. Compute the sanitized mapping (data item 2) with `src.db.parse_dsn` and the identity with
+   `src.db_target.normalized_target_identity`. `parse_dsn` returns `password` as `***` — it is
+   masked, not removed — so this step yields the display form and the identity, and never the
+   secret. A parse error or a `None` identity is exit 2. Every gate in §5.9 that needs no
+   connection runs here.
+3. Build the subprocess conninfo from item 2 **without** `password` (host, port, dbname, user,
+   `sslmode` if present, and any `options`). `sslpassword` never enters the conninfo: a source
+   that carries it is refused in step 4.
+4. Read the database password (data item 3) from item 1 only, with a lazy
+   `psycopg.conninfo.conninfo_to_dict` call (§5.8.2). If that fails, exit 2. If the same
+   mapping reports `sslpassword`, exit 2 (§5.8.6) — the value is not written anywhere. Do not
+   look for a secret anywhere else; a masked value is never used and never guessed. A
+   `passfile=` or `service=` parameter in item 1 is also a refusal (§5.8.7).
+5. Fix the credential mode (§5.8.7) and build the child environment from an empty base
+   (§5.8.8). No `PG*` variable is inherited.
+6. In mode M1: create the password file per §5.8.3, verify its protection, set `PGPASSFILE` for
+   the child, run the subprocess, and delete the file in `finally`. If protection cannot be
+   verified, refuse before the subprocess starts (§5.8.4).
+7. In mode M2: set `PGPASSFILE` to a path that does not exist, so libpq cannot fall back to the
+   operator's default passfile, and run with `--no-password`. If the server then asks for a
+   password, the run fails with exit 4. The tool never says the connection is passwordless.
+8. If the password file cannot be removed after the subprocess ends, report its path, set exit
+   9, and never print its contents. Confirm removal before reporting exit 0.
+9. Sanitize every error path. The child's stderr is captured and filtered: the tool reports the
+   exit status and a stable message, and never the raw stderr when it may contain a conninfo.
 
 ---
 
 ## 9. Security and safety design
 
-- **No credentials in process arguments, logs, or error messages:** DSNs are parsed and
-  masked; only dbname/host/port are displayed.
-- **No accidental production targeting:** explicit DSN argument required; target identity
-  compared against configured application and test DSNs; ambiguous identity fails closed.
+- **No credentials in process arguments, logs, or error messages:** neither tool accepts a DSN
+  in `argv`; DSNs are parsed and masked; only dbname/host/port are displayed; the password file
+  is never read into a log or message (FR-9, FR-11, §5.8).
+- **No accidental production targeting:** explicit target source required; seven cumulative
+  authorization gates (§5.9), including an owner-controlled allowlist, an empty-target check, an
+  exclusive-access precondition and an operator confirmation of the printed identity; ambiguous
+  identity fails closed.
 - **No implicit use of the user's existing PostgreSQL:** no default DSN; no localhost
-  fallback.
-- **No destructive restore:** empty target required by default; no bypass flag for
-  target-safety.
-- **No symlink/path traversal:** backup and destination paths are resolved and checked to
-  remain within the configured/approved directory.
+  fallback; a target not on the allowlist is refused even if it is reachable.
+- **No destructive restore:** empty target required, with no bypass; no `DROP`, `TRUNCATE`, or
+  `CREATE DATABASE`; a failed target is preserved for inspection.
+- **No symlink/path traversal:** backup, destination and allowlist paths are resolved and
+  checked; a symlinked destination is refused.
 - **Safe handling of incomplete backups:** manifest written only after verification; partial
   files are not reported as complete.
-- **Safe handling of interrupted operations:** temporary files are removed; no partial
-  artifact is reported as complete.
-- **Restricted backup directory permissions:** on platforms that support it (Windows ACLs,
-  POSIX modes), the tool requests restricted permissions; on Windows this is best-effort and
-  documented as such. POSIX behaviour is `NOT VERIFIED`.
+- **Safe handling of interrupted operations:** temporary artifact files are removed; no
+  partial artifact is reported as complete; the password file is removed in `finally`, and an
+  unremovable file is reported by path (never by content).
+- **Restricted backup directory permissions:** the tool requests restricted permissions and
+  **verifies** them; Windows ACL behaviour is `NOT VERIFIED` in this repository and must be
+  proven by a test before any protection is claimed (§NFR-6, §5.2). POSIX behaviour is
+  `NOT VERIFIED`.
+- **Encryption:** no claim is made. Under Option A nothing may leave the protected location
+  unencrypted; under Option B the unencrypted limitation must be owner-accepted and stated in
+  the documentation (§5.2).
+- **Allowlist integrity:** the tool applies every check in §5.9.2 before it connects: file
+  type, resolved path, strict content, no duplicates, no protected identity, and the permission
+  evidence the platform reports. It refuses to run when the allowlist contains an identity
+  equal to any configured application, test or teardown database. Neither tool creates, edits,
+  repairs or deletes the allowlist or a copy of it (§5.9.1).
+- **Allowlist is read once and pinned:** the content is validated from the opened handle, and
+  the path is rechecked against that handle's identity before use. A change during the run is
+  a refusal, not a merge (§5.9.5).
+- **Allowlist limitation stated, not hidden:** a file the running account can write is not an
+  authorization boundary, and a file the running account owns is not one either. Where the
+  platform cannot prove the separation — Windows ACL verification is `NOT VERIFIED` — the tool
+  refuses the restore instead of trusting an administrative promise (§5.9.1, §5.9.2, §14).
+- **Database password and SSL key password are separate:** the password file carries the
+  database password only; a target needing `sslpassword` is refused (§5.8.6). Neither value
+  appears in `argv`, a log, an exception or a manifest.
+- **Child environment is not inherited:** only `PATH`, `SYSTEMROOT`/`WINDIR`, `PGPASSFILE` and a
+  fixed `PGAPPNAME` are passed; every other `PG*` variable is absent, so an inherited variable
+  cannot change the target or supply a credential (§5.8.8).
+- **Unresolved credentials are not treated as safe:** a run without a tool-supplied password is
+  reported as "no tool-supplied password", and an authentication failure is exit 4, never a
+  success or a silent fallback (§5.8.7).
 - **Clear separation:** database backups and file-level backups are separate artifacts with
   separate procedures; documentation states both are required.
 - **No biometric data in PostgreSQL backups:** repository evidence establishes that the
@@ -399,16 +1219,17 @@ Stable across both tools:
 |---|---|
 | 0 | Success |
 | 1 | Unexpected internal error |
-| 2 | Invalid arguments / configuration refusal (missing DSN, unsafe target, ambiguous identity, missing executable) |
-| 3 | Contention (advisory lock held) |
+| 2 | Invalid arguments / configuration refusal (missing DSN, unsafe or unapproved target, ambiguous identity, ambiguous credential mode, unsupported SSL private-key password, target not on allowlist, allowlist integrity or ownership failure, allowlist changed during the run, non-empty backup destination, confirmation mismatch, missing executable, unverifiable permission control) |
+| 3 | Contention (advisory lock held, or another backend connected to the restore target) |
 | 4 | Database unavailable / connection or authentication failure |
 | 5 | Backup or restore operation failure |
 | 6 | Integrity / manifest failure |
 | 7 | Version incompatibility |
 | 8 | Post-restore validation failure |
-| 9 | Unconfirmed outcome (e.g. interrupted, cleanup failed) |
+| 9 | Unconfirmed outcome (e.g. interrupted, cleanup failed, target state uncertain) |
 
-Each code has one consistent meaning across both tools.
+Each code has one consistent meaning across both tools. Security refusals use exit 2, never a
+success or warning code.
 
 ---
 
@@ -423,40 +1244,101 @@ Each code has one consistent meaning across both tools.
 - Authentication failure → exit 4.
 - Missing PostgreSQL client executable → exit 2.
 - Invalid backup destination → exit 2.
-- Existing artifact collision → exit 2 (unless `--overwrite`).
+- Non-empty destination → exit 2; the existing content is unchanged (§5.11).
+- Existing final artifact name → exit 2; the earlier artifact is not replaced (§5.11.5).
+- Staging directory from an earlier interrupted run → exit 2; it is reported and untouched
+  (§5.11.6).
+- Collision with a file the tool would create → exit 2, never a silent overwrite.
 - Interrupted backup → no complete artifact reported; exit 9.
 - Incomplete artifact handling → exit 6.
 - Checksum mismatch → exit 6.
 - Manifest mismatch → exit 6.
 - Secret redaction → no credentials in output.
+- *(05A)* Argument injection check: no code path accepts a DSN, user, or password in `argv`;
+  passing such an argument is rejected by the parser (exit 2).
+- *(05A)* Password-file lifecycle: file exists only during the subprocess, is unreadable by
+  other users where the platform allows verification, and is removed on success.
+- *(05A)* Password-file cleanup on failure and on interruption.
+- *(05A)* Unverifiable permission control → refusal, not a warning.
+- *(05B)* Credential separation: a masked `parse_dsn` result is never passed where a secret is
+  required; an offline test asserts the secret is read from the original value only.
+- *(05B)* The secret, the original DSN value and the password-file contents never appear in
+  stdout, stderr, the manifest or an exception message.
+- *(05B)* An interrupted run leaves no manifest and does not report a complete artifact.
+- *(05C)* A DSN carrying `sslpassword` → exit 2 before any subprocess; the value never reaches a
+  file, `argv`, or a message.
+- *(05C)* A DSN carrying `passfile=` or `service=` → exit 2; the tool does not accept a
+  credential source it does not control.
+- *(05C)* Mode M1: `PGPASSFILE` names the tool's file. Mode M2: `PGPASSFILE` names a nonexistent
+  path, and the operator's own `~/.pgpass` is not read.
+- *(05C)* Poisoned parent environment (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`,
+  `PGPASSWORD`, `PGSERVICE` set to wrong values) → the child ignores all of them and the
+  sanitized target identity is unchanged.
+- *(05C)* Certificate and key paths appear in output; the key file's contents never do.
 
 ### Restore
 
-- Valid backup → exit 0.
+- Valid backup and approved target → exit 0.
 - Missing backup → exit 2.
 - Corrupted backup → exit 6.
 - Invalid manifest → exit 6.
 - Unsupported PostgreSQL version → exit 7.
 - Missing target database → exit 2/4.
-- Non-empty target database → exit 2 (unless `--allow-non-empty`).
-- Unsafe target database (application or test DSN) → exit 2.
+- **Non-empty target → exit 2, with no override accepted** (05A).
+- Target with an application table present but zero rows → refused (`§5.10.1`); an empty table
+  is not an empty database (05B).
+- Target containing only system catalogs, `public` with no objects and `plpgsql` → accepted
+  (05B).
+- Target with a non-`plpgsql` extension, a non-system schema, a sequence, a large object or a
+  replication slot → exit 2 (05B).
+- Target named `template0`, `template1` or `postgres`, or flagged as a template → exit 2 (05B).
+- Another backend connected to the target → exit 3 (05B).
+- Unsafe target (application, test or teardown DSN) → exit 2.
+- Target not on the allowlist → exit 2 (05A).
+- Missing, empty, unreadable, or malformed allowlist → exit 2 (05A).
+- Allowlist that is a directory, a symbolic link, a junction or a reparse point → exit 2 (05B).
+- Allowlist that resolves outside its documented location, or through a symlinked component →
+  exit 2 (05B).
+- Allowlist with duplicate entries, an entry in a second spelling that normalizes to the same
+  tuple, or a trailing partial line → exit 2 (05B).
+- Allowlist writable by group or others where POSIX mode bits report it → exit 2 (05B).
+- Windows allowlist whose ACL cannot be verified → the restore is refused (05C); an
+  administrative confirmation is not accepted in its place (05B, 05C).
+- Allowlist owned by, or writable by, the identity that runs the tool → exit 2 (05C).
+- Allowlist directory or a parent in its protected chain writable by the runtime identity →
+  exit 2 (05C).
+- Allowlist replaced, truncated or redirected between the read and the recheck → exit 2, no
+  connection (05C).
+- Allowlist that is a link, junction or reparse point in its final path component → exit 2
+  (05C), in addition to the 05B checks.
+- Platform cannot report the ownership or permission evidence needed for check 9 → refusal,
+  not a warning (05C).
+- Allowlist containing a protected identity → refusal before any connection (05A).
+- Allowlist that the tool would have to create or edit to proceed → exit 2; the tool never
+  writes it (05B).
+- Ambiguous target identity (`hostaddr`/`service`, missing dbname) → exit 2 (05A).
+- Remote target → exit 2 in the initial version (05A).
+- Confirmation string mismatch → exit 2 before any write (05A).
+- `--dry-run` and `--verify-only` never write and print the same identity string (05A).
 - Authentication failure → exit 4.
-- Interrupted restore → exit 9.
-- Failed post-restore validation → exit 8.
+- Interrupted restore → exit 9, target preserved, state reported as possibly partial.
+- Failed post-restore validation → exit 8, target preserved.
 - Secret redaction → no credentials in output.
+- *(05A)* No credential in the `pg_restore` argument vector: asserted in an offline test that
+  inspects the constructed argument list.
 
 ### Integration
 
 - Backup a disposable synthetic database.
-- Restore to a separate disposable database.
+- Restore to a separate disposable database listed in a test allowlist.
 - Compare schema and expected synthetic records.
 - Verify migration ledger.
 - Verify application connectivity.
 - Confirm the source database was not modified.
-- Confirm cleanup of task-created resources.
+- Confirm cleanup of task-created resources, including the temporary password file.
 
 All integration tests use an isolated PostgreSQL instance bound to loopback on a verified-unused
-port. The user's existing instance on port 5432 is never used. Task 05 itself does not execute
+port. The user's existing instance on port 5432 is never used. Task 05A itself does not execute
 these tests.
 
 ---
@@ -466,25 +1348,73 @@ these tests.
 Existing documentation to be updated (in a future implementation task, not now):
 
 - `docs/OPERATIONS_RUNBOOK.md` — replace "NOT VERIFIED tooling" with the actual procedure;
-  update §8, §9, §13.5.
-- `docs/CONFIGURATION_AND_LIMITATIONS.md` — add the new tools to the DSN consumer table;
-  move "production backup/restore" out of the unverified list once validated.
+  update §8, §9, §13.5; document the allowlist, the confirmation step, and the encryption
+  decision.
+- `docs/CONFIGURATION_AND_LIMITATIONS.md` — add the new tools and the new environment variable
+  to the consumer table; move "production backup/restore" out of the unverified list once
+  validated; state the encryption limitation in the owner's chosen form.
 - `CHANGELOG.md` — record the new capability.
-- A dedicated guide, e.g. `docs/POSTGRESQL_BACKUP_RESTORE.md`, covering procedure, retention,
-  encryption/key management, version compatibility, failure recovery, verification,
-  disaster-recovery limitations, and operational responsibilities.
+- `.env.example` — document `ATTENDANCE_RESTORE_TARGET_DATABASE_URL` only if the owner approves
+  that name, with a clearly fake placeholder.
+- A dedicated guide, e.g. `docs/POSTGRESQL_BACKUP_RESTORE.md`, covering procedure, allowlist
+  location, ownership and change process, confirmation, credential handling, retention,
+  encryption/key management, version compatibility, failure recovery, the empty-target and
+  isolation preconditions, verification, disaster-recovery limitations, and operational
+  responsibilities.
 
 `docs/AUDIT_JOURNAL_DESIGN.md` is updated only if directly relevant (it is not expected to
 be).
 
-No documentation is modified by Task 05.
+- The runbook must also record the administrative identity for the allowlist, the credential
+  mode a normal run uses, and the fact that Windows restore is refused until ACL verification
+  is implemented (§5.8.7, §5.9.1, §15 item 12).
+
+No documentation is modified by Task 05A, Task 05B or Task 05C except this document.
 
 ---
 
 ## 14. Risks and limitations
 
-- **Missing encryption dependency:** no cryptography library is currently in the project.
-  Encryption at rest requires owner approval of a dependency or an external tool.
+- **Encryption is unresolved:** no cryptography library is currently in the project. Option A
+  needs an owner-approved dependency or external tool; Option B leaves artifacts readable by
+  anyone who can read the destination. Until the owner decides, offsite storage is prohibited.
+- **Windows permission control is unverified:** no evidence in this repository shows that a
+  restrictive Windows ACL can be applied and verified. The tool must refuse rather than assume
+  it.
+- **Target authorization is new:** the allowlist mechanism does not exist today; it is a
+  proposal, and the safety it provides is only as good as the owner's maintenance of the file.
+- **Allowlist integrity is not fully enforceable today:** the tool can reject a missing,
+  malformed, duplicated, mislocated or (on POSIX) broadly writable file, and it can refuse when
+  the running identity owns or can write the file. It cannot prove on Windows that the file is
+  protected, and a plain file the running account can write is not an authorization boundary.
+  The administrative control is a deployment prerequisite (§5.9.2). On Windows the current
+  behavior is a refusal, so restore is unavailable there until an ACL mechanism is implemented
+  and tested.
+- **Allowlist TOCTOU is reduced, not eliminated:** the read is pinned to the opened file and
+  rechecked before use, but a replacement between the recheck and the restore cannot be
+  detected by the tool alone. It depends on directory protection (§5.9.5).
+- **No SSL private-key password mechanism exists:** a target that needs `sslpassword` is
+  refused. This blocks restore for any deployment that uses an encrypted client key, and it is
+  an owner decision (§15 item 15).
+- **Child-environment allowlist is unverified on the host:** the minimal variable set in §5.8.8
+  must be proven sufficient for `pg_dump`/`pg_restore` on the validated Windows host. Until
+  then, an unexpected loader or locale dependency is possible.
+- **Credential mode M2 is not a safety claim:** a run with no tool-supplied password relies on
+  server-side authentication that the tool cannot inspect. Its output says so.
+- **Restore exclusivity cannot be guaranteed:** PostgreSQL offers no supported mechanism that
+  gives one session exclusive write control over a database for a multi-statement
+  `pg_restore`. The fresh-target precondition and the `pg_stat_activity` check reduce the race
+  but do not remove it; a session that connects later is not detected (§5.10.2).
+- **Empty-target definition is a proposal:** the allowed object set in §5.10.1 must be
+  confirmed against a real freshly created PostgreSQL 18 database in the implementation task.
+  A catalog difference would make the tool refuse a legitimate target rather than damage one,
+  but it would still block restore until corrected.
+- **Backup immutability is conservative:** a completed artifact is never replaced, so a
+  mistaken destination name wastes a run and needs a new directory. This is deliberate; an
+  overwrite capability is a separate owner decision (§15 item 14).
+- **Residual credential exposure:** a hard process kill can leave the temporary password file
+  on disk. The file is short-lived and reported when it cannot be removed, but the risk is not
+  zero.
 - **Windows-only validation:** POSIX behaviour (permissions, locking, atomic rename
   semantics) is `NOT VERIFIED`.
 - **No production evidence:** all future validation is on a developer host with synthetic
@@ -493,59 +1423,174 @@ No documentation is modified by Task 05.
   streams are required for a complete recovery.
 - **Role/grant gap:** restoring into a fresh cluster requires manual role/grant recreation
   unless a separate procedure is added.
-- **No exactly-once guarantee:** interrupted operations may leave partial artifacts.
+- **No exactly-once guarantee:** interrupted operations may leave partial artifacts or a
+  partially restored database, which is preserved rather than cleaned up.
 
 ---
 
 ## 15. Unresolved owner decisions
 
 All items in §6 remain unresolved. Implementation must not begin until the owner confirms or
-revises each default. In particular:
+revises each one. In particular:
 
-1. Whether encryption is required in the initial version or deferred.
-2. Which encryption mechanism/dependency is approved.
-3. Retention counts and whether automated pruning is in scope.
-4. Scheduling responsibility (manual vs. OS-level).
-5. Offsite storage requirement.
-6. Supported PostgreSQL version range.
-7. Whether role/grant export is required in the initial version.
-8. Whether `--allow-non-empty` restore is permitted at all.
+1. **Encryption:** Option A (mandatory) or Option B (deferred with written acceptance)?
+2. **Encryption mechanism and dependency** (only if Option A), including key storage, access,
+   recovery, rotation, and separation from artifacts.
+3. **Allowlist mechanism:** approve the owner-controlled disposable-target allowlist as the
+   authorization gate, and approve its file format and location.
+4. **Target source name:** approve `ATTENDANCE_RESTORE_TARGET_DATABASE_URL`, or choose a target
+   file only.
+5. **Credential mechanism:** approve the temporary libpq password file, or name an approved
+   alternative.
+6. **Empty-target-only policy:** confirm that no non-empty restore is permitted in any phase.
+7. **Retention counts** and whether automated pruning is in scope.
+8. **Scheduling responsibility** (manual vs. OS-level).
+9. **Offsite storage requirement** (blocked by decision 1).
+10. **Supported PostgreSQL version range.**
+11. **Whether role/grant export is required** in the initial version.
+12. **Allowlist administration mechanism** (Task 05B): approve the owner-only administrative
+    change process, the file location outside the project tree, and how Windows protection is
+    confirmed, given that ACL verification is `NOT VERIFIED` today. Until this is approved the
+    allowlist is a safety aid, not an authorization boundary.
+13. **Restore isolation approach** (Task 05B): accept the documented operational precondition
+    (§5.10.2), or require an isolated disposable instance that only the restore process can
+    reach. No hard exclusivity guarantee is available today.
+14. **Backup overwrite in a future phase** (Task 05B): confirm that completed artifacts stay
+    immutable. If the owner ever wants an overwrite or retention-pruning capability, it is a
+    separate, explicitly authorized change.
+15. **SSL private-key password** (Task 05C): approve the refusal of every configuration that
+    needs `sslpassword`, or approve a mechanism for it (for example a Windows credential-store
+    entry) together with its key handling, or confirm that no deployment uses an encrypted
+    client key. No mechanism is proposed.
+16. **Allowlist administrative identity** (Task 05C): name the administrative account that may
+    edit the allowlist, the runtime account that runs the tools, and how the separation is
+    enforced on the actual platform. Windows enforcement needs an ACL mechanism that this
+    repository does not have yet (§5.9.1).
+17. **Child-environment allowlist** (Task 05C): approve the exact variable set in §5.8.8 after
+    it is proven sufficient on the validated host, or name the additions the owner accepts.
 
 ---
 
 ## 16. Implementation task breakdown (future, not authorized)
 
-1. Owner confirms or revises policy defaults (§6, §15).
-2. If encryption is required, owner approves a dependency or external tool.
-3. Implement `tools/db_backup.py` per §7.
-4. Implement `tools/db_restore.py` per §8.
-5. Add offline unit tests and opt-in integration tests per §12.
+1. Owner resolves §15 items 1–5 before any code is written.
+2. Owner confirms the remaining policy defaults (§6).
+3. Implement `tools/db_backup.py` per §7 and §5.8.
+4. Implement `tools/db_restore.py` per §8 with every gate in §5.9.
+5. Add offline unit tests and opt-in integration tests per §12, including the credential and
+   allowlist cases.
 6. Execute validation against a disposable PostgreSQL instance (Task 03 isolation discipline).
-7. Update documentation per §13.
+7. Update documentation per §13, including the owner's encryption decision.
 8. Record evidence and seek owner acceptance before claiming remediation.
+9. Owner provisions the allowlist and the isolation arrangement of §5.9.1 and §5.10.2 before
+   the restore tool is run against any target at all.
+10. Verify the empty-target object set (§5.10.1) against a freshly created PostgreSQL 18
+    database before relying on it.
+11. Prove the §5.8.8 child-environment allowlist on the validated host, including the poisoned
+    parent-environment test, and confirm the M1/M2 behavior of §5.8.7.
+12. Implement and test the allowlist ownership/permission and handle-identity checks (§5.9.2
+    check 9, §5.9.5) on the target platform before restore is enabled there.
 
-No step is executed by Task 05.
+No step is executed by Task 05A, Task 05B or Task 05C.
 
 ---
 
-## 17. Recommendation
+## 17. Correction history (Task 05A and Task 05B)
+
+Task 05A is a documentation-only correction. It changes no code, no test, no ledger, and no
+other document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **A — Credential-safe target** | §3, §4.1 (FR-3, FR-11), §4.2 (NFR-6), §5 table, §5.8 (new), §6, §7.1–§7.2, §8.1–§8.3, §9, §11, §12, §14, §15, §16 | Removed `--target-dsn` and every other secret-bearing argument; added a definable credential path (restricted temporary libpq password file via `PGPASSFILE`, `--no-password` subprocesses, guarded cleanup); stated that Windows ACL handling is unverified |
+| **B — Empty target only** | §4.1 (FR-7, FR-14), §5 table, §5.9, §6, §8.1–§8.2, §9, §12, §15, §16 | Removed `--allow-non-empty` and all non-empty overrides; made the empty-target rule uniform; preserved failed targets instead of deleting them |
+| **C — Stronger target safety** | §4.1 (FR-4, FR-12, FR-13, FR-14), §5 table, §5.9 (new), §6, §8.1–§8.2, §9, §11, §12, §14, §15 | Added the owner-controlled allowlist, exact identity matching, allowlist-integrity refusal, local-host scope, and printed-identity confirmation; recorded that DSN inequality alone is not proof of disposability |
+| **D — Encryption policy** | §1, §4.1 (FR-15), §5 table, §5.2 (rewritten), §5.4, §6, §7.2, §9, §14, §15, §16 | Replaced the ambiguous "encrypted, but unencrypted allowed" default with two explicit alternatives; neither is selected; no encryption claim is permitted until implemented and tested |
+| Consistency audit | Whole document | Removed stale references to `--target-dsn`, `--allow-non-empty`, `PGPASSWORD` as the default, and the single-value encryption default; aligned exit codes, tests and owner decisions |
+
+Unchanged: the Task 04 traceability mapping (§2), the architecture description (§3) except the
+added CLI-convention bullet, retention/scheduling/scope/version/role policies (§5.1, §5.3–§5.7),
+validation levels (§10), the exit-code numbering (§11), and the documentation plan (§13) except
+the added allowlist and encryption references.
+
+### Correction history (Task 05B)
+
+Task 05B is also documentation-only. It leaves every Task 05A correction in place and changes no
+code, test, ledger or other document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **A — Credential resolution** | §1, §4.1 (FR-16), §5 table, §5.8 (heading, item 2–item 4, new §5.8.1–§5.8.5), §6, §7.2, §8.2, §8.3 (rewritten), §9, §12, §14 | The text treated the masked `parse_dsn` output as a source of the real password. The four data items, the secret-resolution sequence, the password-file rules, the refusal path and the `NOT VERIFIED` Windows ACL state are now separated and explicit |
+| **B — Allowlist integrity** | §4.1 (FR-17), §5 table, §5.9 (gate 3, closing paragraph, new §5.9.1–§5.9.3), §6, §8.1–§8.2, §9, §11, §12, §14, §15, §16 | Added owner, change process, permission separation, ten fail-closed integrity checks, and normalization rules; stated the remaining "plain file is not a boundary" limitation and the Windows gap |
+| **C — Empty target and isolation** | §4.1 (FR-18), §5 table, §5.9 (gates 5 and 7), new §5.10, §6, §8.2, §9, §11, §12, §14, §15, §16 | Replaced "no user tables" with an enumerated allowed object set that accepts a fresh database, added the `pg_stat_activity` and `REVOKE CONNECT` precondition, and refused to claim that a check removes the race |
+| **D — Backup overwrite** | §4.1 (FR-19), §5 table, new §5.11, §6, §7.1–§7.2, §9, §11, §12, §14, §15, §16 | Removed `--overwrite` everywhere; completed artifacts are immutable, non-empty destinations and previous staging directories are refused, and a future overwrite is an owner decision |
+| Consistency audit | Whole document | Reconciled every `parse_dsn`, password, `PGPASSFILE`, `--no-password`, target-source, allowlist, `--allow-non-empty`, `overwrite`, empty-target, disposable, concurrent, isolation, R-07, `NOT VERIFIED` and encryption occurrence; gate count is now seven in §5.9, §8.2 and §9; exit codes and tests match the corrected rules |
+
+Unchanged by Task 05B: the Task 05A correction history and its row set, the `--allow-non-empty`
+and `--target-dsn` prohibitions, the two encryption alternatives (neither selected), retention,
+scheduling, offsite, version, role/grant and dump-scope policies, the exit-code numbering, and the
+R-07 status.
+
+### Correction history (Task 05C)
+
+Task 05C is documentation-only. It keeps every Task 05A and Task 05B correction and changes no
+code, test, ledger or other document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **A — Database password and SSL key password** | §1, §4.1 (FR-20), §5 table, §5.8.1 (rows 3, 3a, 3b), §5.8.2, §5.8.3 (scope), new §5.8.6, §5.8.9, §6, §7.2, §8.2, §8.3, §9, §12, §14, §15, §16 | Task 05B named `password` and `sslpassword` together, which implied one mechanism for both. The password file supplies the database password only; a configuration that needs `sslpassword` is now refused, and certificate/key paths are treated as non-secret paths |
+| **B — Credential mode resolution** | §4.1 (FR-21), §5 table, new §5.8.7, §5.8.9, §6, §7.2, §8.2, §8.3 (steps 3–9), §9, §11, §12, §14, §15 | An absent password was not distinguished from a declared passwordless connection, and libpq's own fallbacks could supply a credential the tool did not control. Modes M1/M2/refusal are now explicit, `passfile=` and `service=` are refused, and ambiguity is a refusal |
+| **C — Child-process environment** | §4.1 (FR-22), §5 table, new §5.8.8, §5.8.9, §7.2, §8.2, §8.3, §9, §12, §14, §15, §16 | The child environment was only described as "built explicitly". It is now an empty base plus a named allowlist, with every `PG*` variable absent, so no inherited variable can change the identity or supply a credential |
+| **D — Allowlist ownership and permissions** | §4.1 (FR-23), §5 table, §5.9.1 (rewritten), §5.9.2 (check 9, closing paragraph), new §5.9.4, §6, §9, §11, §12, §13, §14, §15, §16 | The allowlist was outside the project tree but not owned by a distinct administrative identity. Administrative and runtime identities, directory/parent protection, owner versus write-bit checks, the reviewed atomic change process and the kept previous copy are now required; Windows refuses instead of accepting a promise |
+| **E — Allowlist read and TOCTOU** | §4.1 (FR-23), §5.9.3 (confirmation is not authorization), new §5.9.5, §9, §12, §14, §15 | One hash or one read does not prevent a change between check and use. The read is pinned to the opened file's identity, validated from that handle, and rechecked before use; the residual window and its deployment prerequisite are stated |
+| Consistency audit | Whole document | Reconciled every `password`, `sslpassword`, `parse_dsn`, `PGPASSFILE`, `PGPASSWORD`, `PGSERVICE`, `PGSERVICEFILE`, `PGHOST`, `PGHOSTADDR`, `PGPORT`, `PGDATABASE`, `PGUSER`, `sslcert`, `sslkey`, `allowlist`, `owner`, `permissions`, `ACL`, `TOCTOU`, `symlink`, `reparse`, `environment`, `child process`, `R-07`, `NOT VERIFIED` and `encryption` occurrence; exit 2 now covers SSL and allowlist-ownership refusals; tests match |
+
+Unchanged by Task 05C: the encryption alternatives (neither selected), retention, scheduling,
+offsite prohibition, version policy, dump scope, role/grant policy, empty-target-only restore,
+immutable completed artifacts, no destructive restore, the isolation recommendation, the Windows
+and POSIX `NOT VERIFIED` statements, and the R-07 status.
+
+---
+
+## 18. Recommendation
 
 **NEEDS OWNER DECISIONS.**
 
-The design is implementation-ready once the owner confirms the policy defaults in §6 and §15.
-The core gap is unambiguous and the architecture supports a straightforward implementation
-following existing repository patterns. Implementation is not authorized by this task.
+The design is now internally consistent, and the remaining gaps are owner decisions and evidence
+gaps, not contradictions. Implementation must not start until the owner resolves §15 items 1–5
+and 12–17 and confirms the policy defaults in §6. Four items are prerequisites rather than
+preferences: the allowlist administration mechanism (item 12), the SSL credential decision
+(item 15), the administrative identity separation (item 16), and the restore isolation approach
+(item 13). Until they are settled, the backup tool can be built and tested on synthetic data,
+but the restore tool must not be described as safe for a real target, and it refuses on Windows.
 
-R-07 remains OPEN. No implementation, test, database operation, or documentation change was
-performed by Task 05.
+R-07 remains OPEN. No implementation, test, database operation, or documentation change outside
+this file was performed by Task 05A, Task 05B or Task 05C.
 
 ---
 
 ## Final verification
 
-- Document re-read: yes.
+- Document re-read: yes, after the Task 05B and Task 05C edits.
+- The password file is never described as supplying `sslpassword`; that case is a refusal.
+- A run without a tool-supplied password is described as "no tool-supplied password", never as
+  a passwordless or safe connection.
+- No `PG*` connection variable is inherited by a child process.
+- The allowlist is never described as an authorization boundary on a platform whose ownership
+  and permission checks cannot be completed.
+- No single hash or single read is claimed to remove the TOCTOU window.
+- No `--overwrite` or `--allow-non-empty` option remains anywhere except in the prohibition
+  statements and the correction history.
+- No password-bearing DSN appears in any CLI example.
+- The sanitized `parse_dsn` mapping is never presented as a source of the actual password.
+- Exactly seven restore gates are described, consistently in §5.9, §8.2 and §9.
+- Completed backup artifacts are immutable in every section that mentions them.
+- Encryption, retention, scheduling, offsite storage and version policy are unchanged.
+- Restore isolation and Windows allowlist protection are recorded as open limitations, not as
+  guarantees.
 - Every proposed requirement is traceable to repository evidence or labeled as a proposal.
 - All unresolved owner decisions are visible (§6, §15).
+- No credential, password, or real secret appears in this document.
 - No implementation files changed.
 - No tests or database operations executed.
 - Acceptance ledger untouched.
