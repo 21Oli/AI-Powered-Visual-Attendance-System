@@ -4,8 +4,8 @@
 **Task:** P8.6 Task 05 (revised by Task 05A) — PostgreSQL Backup and Restore Requirements and Design
 **Finding under design:** R-07 (Medium) — No PostgreSQL dump/restore tooling
 **Date of design:** 2026-12-08
-**Revision:** 2026-12-09 (Task 05E — fail-closed SSL client-key policy, separate backup/restore authorization tracks and restore-isolation safety wording; see §17)
-**Previous revisions:** 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment); 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
+**Revision:** 2026-12-09 (Task 05F — conditional encryption behavior and manifest encryption record; §5.2 and §7.2 reconciled; see §17)
+**Previous revisions:** 2026-12-09 (Task 05E — fail-closed SSL client-key policy, separate backup/restore authorization tracks and restore-isolation safety wording); 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment); 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
 **Document path:** `docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md`
 
 This document is a requirements and technical design. It does not implement `tools/db_backup.py`
@@ -45,7 +45,10 @@ client-key rule still accepted a key whose header showed no encryption marker, w
 evidence of an unencrypted key; the document blocked all implementation in §15 while §18
 allowed synthetic-data backup work, without saying which decision unlocked which; and §5.10.2
 described a real-target restore as safe under an operational precondition while §18 forbade
-that description.
+that description. Task 05F corrects one further inconsistency: §7.2 described an unencrypted
+artifact and a fixed `encrypted: false` manifest value as the initial-version behaviour, which
+preselected Option B even though §5.2 states that neither option is selected. §7.2 and §7.3 now
+follow whichever policy the owner selects and assume neither.
 
 **Recommendation: NEEDS OWNER DECISIONS.** No implementation track is authorized today
 (§5.12). The design is implementation-ready only per track, once the owner confirms the policy
@@ -140,9 +143,13 @@ Task 04 report: `docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.m
 - **FR-14** *(Task 05A)* Restore fails closed when the target identity cannot be established,
   and never drops, recreates, truncates or deletes a target database or a partially restored
   target.
-- **FR-15** *(Task 05A)* No tool claims encryption at rest. Unencrypted artifacts may be
-  written only to an owner-approved restricted local destination, and only if the owner
-  accepts that limitation (§5.2).
+- **FR-15** *(Task 05A; made conditional by Task 05F)* No tool claims encryption at rest.
+  Under Option A every artifact is encrypted with the owner-approved mechanism, and an
+  unencrypted completed artifact is never written outside an approved protected temporary
+  location. Under Option B an unencrypted artifact may be written only to an owner-approved
+  restricted local destination, and only after the owner records written acceptance. While
+  neither option is selected, no artifact is described as protected or encrypted and the tool
+  assumes neither policy (§5.2, §7.2).
 - **FR-16** *(Task 05B)* The tools separate four data items: the original credential-bearing
   source, the sanitized representation used for output, the actual password secret, and the
   mechanism that carries the secret to the subprocess. A masked or sanitized DSN is never
@@ -189,6 +196,11 @@ Task 04 report: `docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.m
 - **FR-26** *(Task 05E)* No real-target restore safety claim is made until the owner approves
   an isolation approach and controlled testing validates it. Where that isolation cannot be
   established, the restore refuses or stays unapproved for real-target use (§5.10.2).
+- **FR-27** *(Task 05F)* The backup manifest records the owner's selected encryption policy,
+  whether encryption was actually applied and verified to that artifact, and the approved
+  mechanism identifier where one exists. It records no key, passphrase or credential, and it
+  does not record `encrypted: false` as a universal initial-version value while the policy is
+  unresolved (§5.2, §7.3).
 
 ### 4.2 Non-functional requirements
 
@@ -285,6 +297,20 @@ choose one. **This document selects neither.**
 - Offsite, removable-media, cloud, network-share or otherwise unprotected storage stays
   **prohibited** until encryption is implemented and accepted.
 
+#### If neither option is selected (Task 05F)
+
+- The decision stays unresolved. It is item 1 in §15, and silence is not a choice.
+- The implementation assumes neither policy. It does not encrypt by default, and it does not
+  treat the absence of encryption as an accepted state.
+- No real application metadata backup is authorized in this state (§5.12, Track A stages A2 and
+  above).
+- Synthetic-data development authorization, if the owner grants it separately, permits code and
+  offline tests on synthetic data only. It is never permission to back up real data, and it is
+  never permission to store a synthetic artifact somewhere the selected policy would forbid for
+  a real one.
+- No artifact, manifest field, log line or document may describe an artifact as encrypted,
+  protected, or encrypted at rest while this state holds.
+
 ### 5.3 Scheduling (proposed)
 
 - Initial implementation supports manual CLI execution only.
@@ -335,7 +361,8 @@ embeddings."
   client version (`pg_dump --version`). Restore refuses the artifact if the recorded server
   major version does not match the target server's major version.
 - **Metadata recorded:** server version string, client version string, dump format, timestamp
-  (UTC), schema version, database name, host/port (sanitized), artifact SHA-256 list.
+  (UTC), schema version, database name, host/port (sanitized), artifact SHA-256 list, and the
+  manifest encryption record of §7.3.
 - **Cross-major restore:** prohibited in the initial version. If the owner wishes to support
   it, it requires explicit validation evidence.
 
@@ -1171,6 +1198,7 @@ is applied without an explicit owner decision recorded in §15 (item 19).
 | Retention policy | 7 daily / 4 weekly / 3 monthly; no pruning | Proposed policy | Requires owner confirmation |
 | Encryption approach | **Option A (mandatory) or Option B (deferred with written acceptance)** — no default chosen | §5.2 | **REQUIRES OWNER DECISION** |
 | Encryption mechanism/dependency (only if Option A) | None proposed; owner must approve | No existing dependency | **REQUIRES OWNER DECISION** |
+| Manifest encryption fields | Only what the selected policy requires: the policy record, whether encryption was applied and verified, and the approved mechanism identifier; no secret; no universal `encrypted: false` (§7.3) | §5.2, §7.3 | **REQUIRES OWNER DECISION — follows §15 item 1** |
 | Scheduling | Manual CLI initially | Proposed scope | Requires owner confirmation |
 | Offsite storage | Prohibited until encryption is accepted | Proposed scope | Requires owner confirmation |
 | Dump scope | Full metadata DB; excludes file-level artifacts | Architecture evidence | Requires owner confirmation |
@@ -1244,8 +1272,24 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
   built from an empty base (§5.8.8).
 - **Backup format:** custom format (`-Fc`) by default for compactness and parallel restore;
   directory format (`-Fd`) as an option for very large databases.
-- **Encryption:** the initial version writes unencrypted artifacts. Whether that is acceptable
-  is the owner's decision under §5.2; the tool makes no encryption claim either way.
+- **Encryption (conditional — Task 05F):** the tool implements the owner's selected policy and
+  never chooses one.
+  - **If Option A is selected:** every artifact must be encrypted with the owner-approved
+    mechanism before it leaves the approved protected temporary location. An unencrypted
+    completed artifact is never written outside that location. If the approved mechanism is
+    unavailable or fails, the backup fails closed (exit 5): there is no fallback to an
+    unencrypted artifact. No artifact is described as protected or encrypted until encryption
+    has actually been applied and verified.
+  - **If Option B is selected:** the tool may write an unencrypted artifact, but only to a local
+    destination the owner has approved as restricted, and only after the owner records written
+    acceptance before any non-synthetic data is used. The manifest records `encrypted: false` for
+    that artifact. The tool does not describe the artifact as encrypted, protected, or encrypted
+    at rest. Offsite, removable-media, cloud and network-share storage stay prohibited.
+  - **If neither option is selected:** the decision is unresolved, the tool assumes neither
+    policy, and no real application metadata backup is authorized (§5.2, §5.12). A separate
+    synthetic-data authorization is not permission to back up real data.
+  - This design names no encryption library, command, dependency or key-management mechanism.
+    Option A needs the separate owner decision in §15 item 2.
 - **Temporary-file handling:** dump into a staging subdirectory that this run creates inside
   the destination, then promote the artifact into place after verification. Promotion fails
   rather than overwrites when the final name exists. On interruption only this run's files are
@@ -1255,8 +1299,9 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
   artifact. Write the manifest only after verification succeeds.
 - **Metadata manifest:** JSON file recording server version, client version, timestamp (UTC),
   schema version (queried read-only from the database), database name, host/port (sanitized),
-  artifact list with sizes and SHA-256, format, and whether the artifact is encrypted (always
-  `false` in the initial version).
+  artifact list with sizes and SHA-256, format, and the encryption record of §7.3. The
+  encryption record follows the owner's selected policy and states what was actually applied to
+  this artifact. It is not fixed at `false`, and it holds no secret (§5.2).
 - **Sanitized output:** only dbname/host/port, counts, sizes, hashes, and status. Never
   credentials, DSNs, password-file paths (except an unremoved-file warning), or personal data.
 - **Exit-code contract:** §11.
@@ -1264,6 +1309,38 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
   only the files this run created are removed; the manifest is never written; a staging
   directory from a previous run is left untouched and reported (§5.11.6); the temporary
   password file is removed, and a removal failure is reported by path without its contents.
+
+### 7.3 Manifest encryption record (Task 05F — proposed, not an implemented contract)
+
+Every manifest description in this document (FR-5, FR-27, §5.6, §7.2) records encryption through
+this section. The field names are **proposals**. They are not a finalized implementation
+contract, and the owner may change them together with the policy decision (§15 items 1 and 2).
+
+| Proposed field | Value | Written when |
+|---|---|---|
+| `encryption_policy` | `"A"` or `"B"` | only after the owner records that decision; absent while it is unresolved |
+| `encrypted` | `true` or `false` — what was **applied** to this artifact | only when a policy is selected; never a fixed initial-version value |
+| `encryption_mechanism` | the owner-approved mechanism identifier, for example a tool name and version string | only under Option A, and only for an approved mechanism |
+| `encryption_verified` | `true` only after the approved verification step passed | only under Option A, where the approved design requires a verification step |
+
+Rules:
+
+- **Four separate facts.** The owner's selected policy, whether encryption was applied to this
+  artifact, the mechanism identifier, and the verification status stay distinct. A value in one
+  field never stands in for another, and no field is inferred from a neighbouring field.
+- **Unresolved policy.** While the owner has selected neither option, the manifest writes no
+  policy, no `encrypted` value and no mechanism. `encrypted: false` is **not** a universal
+  initial-version value (§5.2).
+- **No secrets.** A manifest holds no key, passphrase, password, credential, key path or other
+  secret. It holds the mechanism identifier only. A key reference is a separate owner decision
+  and is not part of this design.
+- **Fail closed.** Under Option A, if the manifest cannot state that encryption was applied and
+  verified to this artifact, the backup is not reported as complete (exit 5 for a mechanism
+  failure, exit 6 for a manifest or integrity mismatch) and the manifest is not written
+  (§5.11.7).
+- **A record is not proof.** The restore tool compares the record with the policy the
+  implementation is configured for and refuses a mismatch (exit 6). It never treats
+  `encrypted: true` as evidence that an artifact is protected (§8.2).
 
 The design prevents accidental backup of an unintended database by requiring an explicit DSN
 (no default) and by recording and displaying the sanitized target before dumping. It prevents
@@ -1298,7 +1375,11 @@ or approves an allowlist entry.
 - **Explicit backup artifact selection:** the operator names the backup directory; no
   implicit "latest" selection in the initial version.
 - **Manifest and integrity verification:** read the manifest, verify every listed artifact
-  exists, is non-empty, and matches its recorded SHA-256. Refuse on any mismatch (exit 6).
+  exists, is non-empty, and matches its recorded SHA-256. Refuse on any mismatch (exit 6). The
+  encryption record (§7.3) is compared with the policy this implementation is configured for. A
+  mismatch, a missing record where the selected policy requires one, or an artifact recorded as
+  unencrypted under Option A is refused (exit 6). The record is never treated as proof that the
+  artifact is protected.
 - **PostgreSQL version compatibility checks:** compare the manifest's server major version
   with the target server's major version; refuse on mismatch (exit 7).
 - **Explicit target identification:** the target comes from
@@ -1397,7 +1478,8 @@ or approves an allowlist entry.
   `NOT VERIFIED`.
 - **Encryption:** no claim is made. Under Option A nothing may leave the protected location
   unencrypted; under Option B the unencrypted limitation must be owner-accepted and stated in
-  the documentation (§5.2).
+  the documentation (§5.2). While neither option is selected, the tool assumes neither policy,
+  writes no manifest encryption record, and describes no artifact as protected (§7.2, §7.3).
 - **Allowlist integrity:** the tool applies every check in §5.9.2 before it connects: file
   type, resolved path, strict content, no duplicates, no protected identity, and the permission
   evidence the platform reports. It refuses to run when the allowlist contains an identity
@@ -1547,6 +1629,17 @@ success or warning code.
   password file has no passphrase field and contains the database password only.
 - *(05D)* A key that is in fact encrypted with no recognizable marker fails without prompting
   and without reusing the database password; the outcome is reported, never described as safe.
+- *(05F)* Manifest encryption record under Option A: with an approved mechanism available and
+  applied, the record states the policy, `encrypted: true`, the mechanism identifier and the
+  verification status, and holds no secret. This row is conditional; Task 05F selects neither
+  option and executes no test.
+- *(05F)* Manifest encryption record under Option B: with written acceptance recorded, the record
+  states the policy and `encrypted: false`, and the output makes no protection claim. Also
+  conditional on an owner decision.
+- *(05F)* Policy unresolved: no manifest encryption record is written, `encrypted: false` does
+  not appear as a default, and a real-data backup is refused as not authorized.
+- *(05F)* Option A selected and the approved mechanism unavailable or failing → fail closed, no
+  completed artifact, no manifest written.
 
 ### Restore
 
@@ -1605,6 +1698,9 @@ success or warning code.
   exit 2, before the connection, and no safety claim is printed.
 - *(05E)* Restore output never turns the empty-target check, `REVOKE CONNECT` or the
   `pg_stat_activity` check into a statement that the target is safe.
+- *(05F)* Manifest encryption record disagrees with the configured policy, or records an
+  unencrypted artifact under Option A → exit 6, no connection. `encrypted: true` alone is not
+  accepted as evidence of protection.
 
 ### Integration
 
@@ -1637,7 +1733,7 @@ Existing documentation to be updated (in a future implementation task, not now):
   that name, with a clearly fake placeholder.
 - A dedicated guide, e.g. `docs/POSTGRESQL_BACKUP_RESTORE.md`, covering procedure, allowlist
   location, ownership and change process, confirmation, credential handling, retention,
-  encryption/key management, version compatibility, failure recovery, the empty-target and
+  encryption/key management and the manifest encryption record (§7.3), version compatibility, failure recovery, the empty-target and
   isolation preconditions, verification, disaster-recovery limitations, and operational
   responsibilities.
 
@@ -1651,8 +1747,8 @@ be).
   is authorized until isolation is approved and validated (§5.10.2), and which Track A and
   Track B stages are authorized (§5.12).
 
-No documentation is modified by Task 05A, Task 05B, Task 05C, Task 05D or Task 05E except this
-document.
+No documentation is modified by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E or Task 05F
+except this document.
 
 ---
 
@@ -1661,6 +1757,8 @@ document.
 - **Encryption is unresolved:** no cryptography library is currently in the project. Option A
   needs an owner-approved dependency or external tool; Option B leaves artifacts readable by
   anyone who can read the destination. Until the owner decides, offsite storage is prohibited.
+  The backup design does not preselect Option B: §7.2 and §7.3 follow the selected policy, and
+  while no policy is selected no real-data backup is authorized (§5.2, §5.12).
 - **Windows permission control is unverified:** no evidence in this repository shows that a
   restrictive Windows ACL can be applied and verified. The tool must refuse rather than assume
   it.
@@ -1732,7 +1830,8 @@ lists. In particular:
 
 1. **Encryption:** Option A (mandatory) or Option B (deferred with written acceptance)?
 2. **Encryption mechanism and dependency** (only if Option A), including key storage, access,
-   recovery, rotation, and separation from artifacts.
+   recovery, rotation, separation from artifacts, and the manifest field set that records it
+   (§7.3).
 3. **Allowlist mechanism:** approve the owner-controlled disposable-target allowlist as the
    authorization gate, and approve its file format and location.
 4. **Target source name:** approve `ATTENDANCE_RESTORE_TARGET_DATABASE_URL`, or choose a target
@@ -1789,7 +1888,8 @@ does not unlock a Track B step.
 1. Owner records the Track A stage that is authorized and resolves §15 items 1, 5 and 17 (item
    2 as well if Option A is chosen).
 2. Implement `tools/db_backup.py` per §7 and §5.8, with all client-key material refused per
-   §5.8.10.
+   §5.8.10 and the manifest encryption record of §7.3 filled only from the policy the owner
+   selected.
 3. Add offline unit tests and opt-in integration tests for the backup path per §12.
 4. Owner resolves items 7, 8, 9, 10 and 11 before any backup is represented as
    production-capable.
@@ -1817,11 +1917,11 @@ does not unlock a Track B step.
     key path resolution, refusal of `sslkey`, `sslcert` and `sslpassword`, and the no-console
     failure behaviour.
 
-No step is executed by Task 05A, Task 05B, Task 05C, Task 05D or Task 05E.
+No step is executed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E or Task 05F.
 
 ---
 
-## 17. Correction history (Task 05A to Task 05E)
+## 17. Correction history (Task 05A to Task 05F)
 
 Task 05A is a documentation-only correction. It changes no code, no test, no ledger, and no
 other document.
@@ -1911,6 +2011,24 @@ immutable completed artifacts, no destructive restore, the seven-gate restore se
 allowlist ownership and read-integrity rules, the database-password mechanism, the child
 environment, the Windows and POSIX `NOT VERIFIED` statements, and the R-07 status.
 
+### Correction history (Task 05F)
+
+Task 05F is documentation-only. It keeps every Task 05A to Task 05E correction and changes no
+code, test, ledger or other document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **A — §7.2 encryption behaviour** | §1, §5.2, §7.2 (encryption bullet, manifest bullet), new §7.3 | §7.2 stated unconditionally that the initial version writes unencrypted artifacts, which preselected Option B while §5.2 said neither option is selected. The behaviour is now conditional on the selected policy, and the unresolved state is stated explicitly |
+| **B — Manifest requirements** | §1, §4.1 (FR-15, new FR-27), §5 table, §5.6, §6, §7.2, new §7.3, §8.2, §12, §13 | The manifest was described as always recording `encrypted: false`. The encryption record is now conditional, separates the four facts, holds no secret, and is described as a record rather than proof |
+| **C — Consistency** | §1, §5.2, §5.6, §6, §7.2, §7.3, §8.2, §9, §12, §13, §14, §15 item 2, §16, §18 | Reconciled every statement about unencrypted artifacts, `encrypted: false`, encryption at rest, Option A, Option B, artifact protection and backup authorization; §5.2 stays authoritative, §6 stays unresolved, §12 tests are conditional, and no track is authorized |
+
+Unchanged by Task 05F: the client-key refusal policy, the SSL credential separation, the
+password-file proposal, the child-environment allowlist, the restore allowlist and isolation
+positions, the seven-gate restore sequence, the two authorization tracks, retention, scheduling,
+offsite prohibition, version policy, dump scope, role/grant policy, empty-target-only restore,
+immutable completed artifacts, the Windows and POSIX `NOT VERIFIED` statements, and the R-07
+status. Neither Option A nor Option B is selected.
+
 ---
 
 ## 18. Recommendation
@@ -1933,14 +2051,21 @@ Nothing in this design permits a client key: `sslpassword`, `sslkey`, `sslcert` 
 file is a refusal, because no available check can establish that a key cannot ask for a
 passphrase (item 18).
 
+The encryption policy is still unresolved, so the backup design now states its encryption
+behaviour conditionally (§7.2, §7.3): under Option A every artifact is encrypted with an approved
+mechanism and a failure fails closed; under Option B an unencrypted artifact is permitted only at
+an owner-approved restricted destination after written acceptance; while neither option is
+selected, no real-data backup is authorized and the manifest records no encryption policy. Task
+05F selects neither option and grants no authorization.
+
 R-07 remains OPEN. No implementation, test, database operation, or documentation change outside
-this file was performed by Task 05A, Task 05B, Task 05C, Task 05D or Task 05E.
+this file was performed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E or Task 05F.
 
 ---
 
 ## Final verification
 
-- Document re-read: yes, after the Task 05B, Task 05C, Task 05D and Task 05E edits.
+- Document re-read: yes, after the Task 05B, Task 05C, Task 05D, Task 05E and Task 05F edits.
 - The password file is never described as supplying `sslpassword`; that case is a refusal.
 - A run without a tool-supplied password is described as "no tool-supplied password", never as
   a passwordless or safe connection.
@@ -1965,6 +2090,10 @@ this file was performed by Task 05A, Task 05B, Task 05C, Task 05D or Task 05E.
 - Exactly seven restore gates are described, consistently in §5.9, §8.2 and §9.
 - Completed backup artifacts are immutable in every section that mentions them.
 - Encryption, retention, scheduling, offsite storage and version policy are unchanged.
+- §5.2 and §7.2 agree: neither Option A nor Option B is selected, and §7.2 implements neither
+  policy by assumption (§7.2, §7.3).
+- The manifest does not prescribe `encrypted: false` as a universal initial-version value; the
+  encryption record is conditional on the selected policy and holds no secret (§7.3).
 - Restore isolation and Windows allowlist protection are recorded as open limitations, not as
   guarantees; the empty-target check, `REVOKE CONNECT` and the activity check are listed as
   separate elements, not as a safety claim.
