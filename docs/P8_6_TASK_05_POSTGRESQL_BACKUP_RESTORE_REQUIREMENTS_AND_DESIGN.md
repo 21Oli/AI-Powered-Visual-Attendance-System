@@ -4,8 +4,8 @@
 **Task:** P8.6 Task 05 (revised by Task 05A) — PostgreSQL Backup and Restore Requirements and Design
 **Finding under design:** R-07 (Medium) — No PostgreSQL dump/restore tooling
 **Date of design:** 2026-12-08
-**Revision:** 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment; see §17)
-**Previous revisions:** 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
+**Revision:** 2026-12-09 (Task 05E — fail-closed SSL client-key policy, separate backup/restore authorization tracks and restore-isolation safety wording; see §17)
+**Previous revisions:** 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment); 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
 **Document path:** `docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md`
 
 This document is a requirements and technical design. It does not implement `tools/db_backup.py`
@@ -40,10 +40,16 @@ ownership model relied on a plain file outside the project, and the allowlist re
 protected against time-of-check/time-of-use change. Task 05D corrects two further review
 findings: an encrypted SSL client key could still demand a passphrase when `sslpassword` is
 absent or blank, and the allowlist read-integrity wording in §5.9.2 check 10 described a
-different sequence from the one in §5.9.5.
+different sequence from the one in §5.9.5. Task 05E corrects three further review findings: the
+client-key rule still accepted a key whose header showed no encryption marker, which is not
+evidence of an unencrypted key; the document blocked all implementation in §15 while §18
+allowed synthetic-data backup work, without saying which decision unlocked which; and §5.10.2
+described a real-target restore as safe under an operational precondition while §18 forbade
+that description.
 
-**Recommendation: NEEDS OWNER DECISIONS.** The design is implementation-ready once the owner
-confirms the policy defaults in §6 and resolves the items in §15.
+**Recommendation: NEEDS OWNER DECISIONS.** No implementation track is authorized today
+(§5.12). The design is implementation-ready only per track, once the owner confirms the policy
+defaults in §6 and resolves the items in §15 that the track names.
 
 ---
 
@@ -168,13 +174,21 @@ Task 04 report: `docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.m
   the identity that runs the tools, a protected directory and parent path, an atomic reviewed
   change process, and a read path that pins the opened file's identity (§5.9.1, §5.9.4,
   §5.9.5). Restore is refused where the platform cannot provide these properties.
-- **FR-24** *(Task 05D)* An SSL private-key passphrase is never assumed absent. A run is
-  refused (exit 2) when the original source carries `sslpassword` (empty or not), when the
-  effective client key carries an encryption marker, when the tool cannot establish that the
-  effective key is an unencrypted PEM private key, or when `sslkey` is unset and a key file
-  exists at the platform default path. The database password is never reused as the key
-  passphrase, no interactive prompt is permitted, and no passphrase is placed in `argv`, the
-  child environment, a log, an error, a manifest or the password file (§5.8.10).
+- **FR-24** *(Task 05D; strengthened by Task 05E)* No SSL client key is accepted in the
+  initial version. A run is refused (exit 2) when the original source carries `sslpassword`
+  (empty or not), when `sslkey` or `sslcert` is set, when `sslkey` is unset and a key file
+  exists at the platform default path, or when client-key material cannot be positively
+  excluded. An absent encryption marker is never treated as proof of an unencrypted key. The
+  database password is never reused as the key passphrase, no interactive prompt is permitted,
+  and no passphrase is placed in `argv`, the child environment, a log, an error, a manifest or
+  the password file (§5.8.10).
+- **FR-25** *(Task 05E)* Backup implementation and restore implementation have separate
+  authorization tracks with separate prerequisites (§5.12). No authorization label is applied
+  without an explicit owner decision, and synthetic-data backup work never authorizes restore
+  work.
+- **FR-26** *(Task 05E)* No real-target restore safety claim is made until the owner approves
+  an isolation approach and controlled testing validates it. Where that isolation cannot be
+  established, the restore refuses or stays unapproved for real-target use (§5.10.2).
 
 ### 4.2 Non-functional requirements
 
@@ -207,10 +221,11 @@ Each row is a **proposed default** requiring owner confirmation. Nothing here is
 | Restore target | Empty database only; no non-empty override of any kind (§5.9) | Safety requirement | Requires owner confirmation |
 | Restore authorization | Owner-controlled disposable-target allowlist plus identity confirmation (§5.9) | Safety requirement (new in Task 05A) | **REQUIRES OWNER APPROVAL — mechanism does not exist today** |
 | Allowlist ownership and integrity | Owner-only changes outside both tools; fail-closed content, path and permission checks (§5.9.1, §5.9.2) | Safety requirement (new in Task 05B) | **REQUIRES OWNER APPROVAL — administrative mechanism does not exist today** |
-| Restore isolation | Fresh, unused target plus `REVOKE CONNECT` and a pre-restore `pg_stat_activity` check; no exclusivity guarantee (§5.10.2) | Safety requirement (new in Task 05B) | **UNRESOLVED — owner must choose isolation approach** |
+| Restore isolation | No real-target safety claim until the owner approves isolation and controlled testing validates it; preferred design is an isolated disposable instance reachable only by the restore process; otherwise refuse or stay unapproved (§5.10.2) | Safety requirement (new in Task 05B, restated in Task 05E) | **UNRESOLVED — owner must choose isolation approach; real-target restore NOT AUTHORIZED** |
 | Completed backup artifacts | Immutable; non-empty destination refused; no overwrite option (§5.11) | Safety requirement (new in Task 05B) | Requires owner confirmation |
 | Credential handling | Restricted temporary libpq password file for the database password only; the secret comes from the original source, never from a masked DSN; no secrets in `argv` (§5.8) | `src/db.py` masks passwords; existing CLIs take no DSN argument | **REQUIRES OWNER APPROVAL — mechanism does not exist today** |
-| Encrypted SSL client keys | Refused when `sslpassword` is present (empty or not), when the effective key carries an encryption marker, when it cannot be established as an unencrypted PEM key, or when an unspecified `sslkey` resolves to an existing default key file; the database password is never reused (§5.8.10) | `src/db.py` masks `sslpassword`; no non-interactive passphrase mechanism exists in the repository | **REQUIRES OWNER DECISION — refusal policy proposed, no mechanism** |
+| SSL client keys | **All client-key material refused** in the initial version: `sslpassword` (empty or not), `sslkey` or `sslcert` set, or an unset `sslkey` that resolves to an existing default key file; an absent encryption marker is never accepted as proof (§5.8.10) | `src/db.py` masks `sslpassword`; no preflight check can establish that a key cannot ask for a passphrase | **REQUIRES OWNER DECISION — refusal policy proposed, no mechanism** |
+| Implementation authorization | Two independent tracks (backup, restore) with separate prerequisites; no track authorized today (§5.12) | Task 05E consistency correction | **NOT AUTHORIZED — owner decision required per track** |
 | Allowlist read integrity | One read from one pinned handle, then a path identity and metadata recheck; no claim that a single hash or read detects every concurrent modification (§5.9.2 check 10, §5.9.5) | Safety requirement (new in Task 05C, aligned in Task 05D) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
 
 ### 5.1 Retention (proposed)
@@ -394,9 +409,9 @@ Rules that follow from the table:
 5. Build the subprocess conninfo from item 2 with `password` removed. A source that carries
    `sslpassword` was already refused in step 3, and a certificate or key *path* is not a secret
    (§5.8.6). Item 1 is never passed to a child process.
-6. Check the client-key material (§5.8.10) before anything is created or started: a run that
-   could need a key passphrase is refused here (exit 2). The check adds no secret and no partial
-   file.
+6. Check the client-key material (§5.8.10) before anything is created or started: any
+   `sslpassword`, `sslkey` or `sslcert`, and any default key file found while `sslkey` is unset,
+   is a refusal here (exit 2). The check adds no secret and no partial file.
 
 **Implementation prerequisite.** No code in this repository reads a password for subprocess
 use today, and the `psycopg` import is lazy by design. This sequence is a **design**: status
@@ -504,7 +519,7 @@ and reports the mode name only.
 |---|---|---|
 | **M1 — tool-supplied password** | item 1 carries a non-empty `password` | writes the §5.8.3 file, sets `PGPASSFILE` to it, runs with `--no-password`, deletes the file in `finally` |
 | **M2 — no tool-supplied password** | item 1 has no `password` key, or an empty one | sets `PGPASSFILE` to a path that does not exist, runs with `--no-password`, and lets the server decide |
-| **Refusal** | item 1 carries `sslpassword`; a client key that could need a passphrase is found (§5.8.10); a foreign credential source is requested; or the mode is ambiguous | exit 2 with one sanitized line, before any subprocess |
+| **Refusal** | item 1 carries `sslpassword`; any client-key material is present (§5.8.10); a foreign credential source is requested; or the mode is ambiguous | exit 2 with one sanitized line, before any subprocess |
 
 Rules:
 
@@ -613,10 +628,10 @@ starts with `PG`.
 8. **Alternative mechanism.** If the owner prefers a different secure mechanism (e.g. an
    existing Windows credential store or a pre-provisioned `.pgpass` owned by the operator),
    it must be approved before implementation and must satisfy FR-9 and FR-11.
-9. **No SSL key passphrase.** The database password is not an SSL key passphrase, and an
-   encrypted client key is refused with or without `sslpassword` (§5.8.10).
+9. **No SSL key passphrase.** The database password is not an SSL key passphrase. No SSL
+   client key is accepted in the initial version, with or without `sslpassword` (§5.8.10).
 
-#### 5.8.10 Encrypted client keys when `sslpassword` is absent or blank (Task 05D — proposed, requires owner approval)
+#### 5.8.10 SSL client keys (Task 05D; strengthened by Task 05E — proposed, requires owner approval)
 
 §5.8.6 refuses a configuration that carries `sslpassword`. That is not the whole problem. libpq
 and OpenSSL can ask for a private-key passphrase when an encrypted client key is used and no
@@ -624,67 +639,85 @@ and OpenSSL can ask for a private-key passphrase when an encrypted client key is
 (`-w`) suppresses the **database** password prompt only. The design does not rely on it for an
 OpenSSL passphrase request, and does not claim that it prevents one.
 
+Task 05D then accepted a key when an inspection found no encryption marker. Task 05E removes
+that acceptance. An absent marker proves nothing, and no preflight check available today can
+establish that a configured key cannot ask for a passphrase. The initial version therefore
+accepts **no** client key. A key is refused, not inspected and cleared.
+
 **The four items stay separate; the key file is added to the list.**
 
 | Item | Secret? | Handling |
 |---|---|---|
 | Database authentication password | Yes | §5.8.3 password file, reachable only through `PGPASSFILE` |
 | SSL private-key passphrase (`sslpassword` or a prompt) | Yes | never accepted: refusal (§5.8.6, this section) |
-| Client certificate and key file paths (`sslcert`, `sslkey`, `sslrootcert`) | No | may be shown and recorded; the tool never reads the key's bytes |
+| Client certificate and key file paths (`sslcert`, `sslkey`, `sslrootcert`) | No | a run that sets `sslcert` or `sslkey` is refused; `sslrootcert` may be shown and recorded; the tool never reads the key's bytes |
 | Server certificate verification (`sslmode`, `sslrootcert`, `sslcrl`, `sslcrldir`) | No | policy configuration, carried in the conninfo |
 
-**Fail-closed rule — the initial version refuses (exit 2) every run in which a key passphrase
-could be required:**
+**Fail-closed rule — the initial version accepts no SSL client key at all. Every run in which
+a client key could be used is refused (exit 2):**
 
 1. **Explicit `sslpassword`.** Present with a value, or present and empty, is a refusal
    (unchanged from §5.8.6). An empty value is not a safe value: it states that the operator
    expected the client to ask.
-2. **Explicit `sslkey`.** The path is resolved and must exist, be a regular file and be
-   readable. If the file carries a recognized OpenSSL encryption marker, the run is refused. If
-   the tool cannot establish that the file is an unencrypted PEM private key, the run is
-   refused.
-3. **Unspecified `sslkey`.** The tool resolves the platform default key path —
+2. **Explicit `sslkey`.** A run with `sslkey` set is refused whatever the file contains. The
+   tool does not open the key to decide: the option states that the operator intended a client
+   key, and no available check can establish that the key cannot ask for a passphrase. If the
+   file is also missing, unreadable or not a regular file, the refusal is the same (exit 2).
+3. **Explicit `sslcert` without `sslkey`.** Refused. libpq pairs a client certificate with a
+   private key, taken from `sslkey` or from the default path, so the same uncertainty applies.
+4. **Unspecified `sslkey`.** The tool resolves the platform default key path —
    `%APPDATA%\postgresql\postgresql.key` on Windows, `~/.postgresql/postgresql.key` on POSIX,
    as libpq documents (`LIBPQ DOCUMENTED — NOT VERIFIED IN THIS REPOSITORY`). If a file exists
    there, the run is refused: an unspecified path is never taken as evidence of an unencrypted
    key. If no file exists there, no client key is in play and the run may continue.
-4. **Missing, unreadable or non-regular key file** is a refusal, never a warning.
-5. **The database password is never reused as the key passphrase.** No retry, no fallback, no
+5. **Marker inspection is not an acceptance test.** The tool may inspect the file header for a
+   recognized OpenSSL encryption marker, but only to classify the refusal message. A key
+   without a recognized marker is **not** accepted. An absent marker proves nothing about
+   encryption, and an unrecognized or unsupported format adds an unknown rather than a
+   permission. No configuration in the initial version is cleared by an inspection.
+6. **The database password is never reused as the key passphrase.** No retry, no fallback, no
    "try the password", no second guess.
-6. **No interactive prompt.** The tool never reads a passphrase. The child is started without a
+7. **No interactive prompt.** The tool never reads a passphrase. The child is started without a
    console and with its standard input attached to an empty stream, so a passphrase request
    cannot be served there. This does **not** prove that every OpenSSL build fails at once
    instead of blocking; that behaviour is `NOT VERIFIED` here. A child that blocks must be ended
    by the operator, and the run then ends as exit 9 with the target reported as untouched and
    possibly partial.
-7. **No place for a passphrase.** It never enters `argv`, the child environment (§5.8.8), a
+8. **No place for a passphrase.** It never enters `argv`, the child environment (§5.8.8), a
    log, an error message, a manifest, or the password file, which has no field for it.
-8. **One sanitized line for the refusal**, naming the class only — for example "an encrypted SSL
-   client key is not supported in this version" — with the exit code. It never names the key
-   path's contents, the DSN or the value.
-9. **Future support is a separate decision.** A secure passphrase mechanism (a credential-store
-   entry, a key that by policy has no passphrase, or an agent) must be designed, approved and
-   tested separately (§15 item 18). No product or mechanism is selected here.
+9. **Server certificate verification stays supported.** `sslmode` (`require`, `verify-ca`,
+   `verify-full`), `sslrootcert`, `sslcrl` and `sslcrldir` are policy configuration, not
+   client-key material, and stay in the conninfo. A target that needs only server verification
+   and no client certificate is unaffected.
+10. **One sanitized line for the refusal**, naming the class only — for example "SSL client
+    keys are not supported in this version" — with the exit code. It never names the key path's
+    contents, the DSN or the value.
+11. **Future support is a separate decision.** A mechanism that is verified before use — a
+    preflight check with established, testable behaviour that positively establishes the key
+    cannot require a passphrase, a credential-store entry, or an agent — must be designed,
+    approved and tested separately (§15 item 18). No product, mechanism or inspection rule is
+    selected here.
 
 **What the tool can determine before the subprocess starts:** whether the original source or the
-driver's mapping carries `sslpassword`; whether `sslkey` and `sslcert` are set; whether the
-effective key path exists, is a regular file and is readable; and whether the file begins with a
-recognized OpenSSL encryption marker.
+driver's mapping carries `sslpassword`; whether `sslkey` or `sslcert` is set; whether the
+effective key path exists and is a regular file; and whether the file begins with a recognized
+OpenSSL encryption marker.
 
-**What it cannot determine:** whether the server will ask for a client certificate at all;
-whether a key in a format it does not recognize is encrypted; whether a key it reads as
-unencrypted is in fact encrypted by another means, because the marker test inspects the file
-header and is **not** a cryptographic proof; whether another key path could be used by the
-client; whether a given OpenSSL build prompts instead of failing; and whether the operator's own
-environment would have supplied a passphrase, since the child environment carries none.
+**What it cannot determine:** whether a key in a format it does not recognize is encrypted;
+whether a key it reads as unencrypted is in fact encrypted by another means, because the marker
+test inspects the file header and is **not** a cryptographic proof; whether libpq would pair the
+configured certificate with a key at another path; whether a given OpenSSL build prompts instead
+of failing; and whether the server would accept a client certificate at all.
 
-Because detection cannot be made reliable without more implementation and platform evidence, the
-policy is **conservative refusal, not detection**. The one permitted case is narrow and stated
-in item 2 above; everything else is refused.
+Because none of that can be established with testable behaviour today, the policy is **refusal,
+not detection**. No acceptance case exists: the only permitted configuration is one with no
+client-key material in play. If a later task specifies a preflight check that positively
+establishes the key cannot require a passphrase, that is a new owner decision (§15 item 18), not
+a reading of this section.
 
 **Verification status:** `NOT IMPLEMENTED` and `NOT TESTED`. The default-path resolution, the
-marker test and the no-console behaviour need tests on the validated Windows host (§12, §16
-step 13).
+refusal messages and the no-console behaviour need tests on the validated Windows host (§12,
+§16 step 15).
 
 **Scope of this section.** The `PGPASSWORD` variable is therefore **not** the proposed default.
 It appears in this document only as a rejected option and as a fallback the owner may choose
@@ -945,7 +978,7 @@ TOCTOU cannot be excluded, and the restore is refused rather than described as s
 handle-identity behaviour is `NOT VERIFIED` here, so Windows restore stays refused until it is
 tested.
 
-### 5.10 Empty restore target and isolation (Task 05B — proposed, requires owner approval)
+### 5.10 Empty restore target and isolation (Task 05B; isolation position restated in Task 05E — proposed, requires owner approval)
 
 #### 5.10.1 Definition of an acceptable empty target
 
@@ -1007,12 +1040,37 @@ Required precondition (owner administrative step, verified where the platform al
 detected. A target damaged by that interference is preserved, not repaired. Automatic
 cleanup, retry, drop or recreate stay prohibited (FR-7, FR-14, §5.10.3).
 
-**Unresolved prerequisite (§15 item 13).** If the owner requires a hard exclusivity
-guarantee, no evidence available today shows a supported mechanism that provides it for a
-multi-statement `pg_restore`. Approaches to evaluate in a later task: an isolated disposable
-instance that only the restore process can reach (the Task 03 pattern), or accepting the
-administrative precondition above. Until the owner decides, the restore is described as safe
-**only under the documented precondition**, and this gap stays open.
+**Unresolved prerequisite (§15 item 13) — no real-target safety claim.** No evidence available
+today shows a supported mechanism that gives one session exclusive write control over a
+database for a multi-statement `pg_restore`. The Task 05E position is strict: **no real-target
+restore safety claim is permitted until the owner approves an isolation approach and
+controlled testing validates that approach.** The administrative precondition above does not
+become a safety claim by being documented, and the tool never upgrades it into one.
+
+The five elements are separate and are not substitutes for each other:
+
+| # | Element | What it establishes | What it does not |
+|---|---|---|---|
+| 1 | Empty-target validation (§5.10.1) | The object set is acceptable at the snapshot | That the target stays empty |
+| 2 | `REVOKE CONNECT ON DATABASE ... FROM PUBLIC` | An unrelated role cannot attach by default | That the database owner or a superuser cannot attach |
+| 3 | `pg_stat_activity` check | No other backend was present when the check ran | That a backend cannot connect afterwards |
+| 4 | Operational isolation of a disposable instance | The instance is reachable only by the restore process, for this operation | Anything about a shared instance |
+| 5 | Evidence that other clients cannot modify the target during the restore | The actual safety property | — |
+
+Elements 1–3 are checks the tool performs. Element 4 is a deployment property. Element 5 is
+evidence, and it exists only when 1–4 are combined and tested. A check, a prompt or a grant
+never produces element 5 on its own, and the design does not claim that `REVOKE CONNECT` or the
+activity check removes the race between the check and `pg_restore`.
+
+**Preferred design.** The restore runs against an isolated disposable PostgreSQL instance,
+bound to loopback on a verified-unused port, started for this operation, and reachable only by
+the restore process (the Task 03 pattern). The connection restrictions and the activity check
+stay as additional defence in depth, not as replacements.
+
+**If that guarantee cannot be established** for a run, the tool refuses the operation (exit 2,
+isolation not established) or the restore stays explicitly unapproved for real-target use. Until
+§15 item 13 is decided and validated, every restore on a real target is **PRODUCTION USE NOT
+AUTHORIZED** (§5.12).
 
 #### 5.10.3 Failure behavior (unchanged, restated)
 
@@ -1049,6 +1107,61 @@ and a collision is rejected. Both rules cannot hold. The corrected policy:
 8. A future overwrite capability, if the owner wants one, is a separate owner decision
    (§15 item 14) and is not part of this design.
 
+### 5.12 Implementation authorization tracks (Task 05E — proposed, requires owner approval)
+
+§15 previously said that implementation must not begin until every owner decision is resolved,
+while §18 said the backup tool could be built and tested on synthetic data. Both cannot govern.
+Task 05E separates the two tracks. **Neither track is authorized today.**
+
+**Status labels used in this section.** They describe the framework; this document applies none
+of them.
+
+| Label | Meaning |
+|---|---|
+| NOT AUTHORIZED | The activity may not start |
+| OWNER DECISION REQUIRED | A named decision in §15 must be recorded first |
+| AUTHORIZED FOR SYNTHETIC-DATA DEVELOPMENT ONLY | Coding and offline tests on synthetic data may run; no real data; no production claim |
+| AUTHORIZED FOR CONTROLLED VALIDATION | A disposable loopback-only instance may be used under the Task 03 discipline |
+| PRODUCTION USE NOT AUTHORIZED | The tool must not be used on real data or on a real target |
+
+#### Track A — backup CLI (`tools/db_backup.py`)
+
+| Stage | Prerequisite decisions | Proposed label today |
+|---|---|---|
+| A1 — coding and offline tests on synthetic data | §15 items 1, 5 and 17; item 2 only if Option A is chosen | NOT AUTHORIZED |
+| A2 — handling real application metadata | A1 complete, plus the encryption decision (item 1) and, if Option A, its mechanism (item 2), plus an owner-approved restricted destination (§5.2) | NOT AUTHORIZED |
+| A3 — a backup represented as production-capable | A2 complete, plus items 7, 8, 9, 10 and 11, plus host evidence for §5.8.8 | NOT AUTHORIZED |
+| A4 — backup operations production-ready | A3 complete, plus recorded validation evidence and owner acceptance | NOT AUTHORIZED |
+
+Track A does not need items 12–16 or 18. A backup never writes to a database and never reads
+the allowlist. Items 3, 4, 6 and 13 do not apply to it.
+
+#### Track B — restore CLI (`tools/db_restore.py`)
+
+Stricter, because a restore writes to a database. **Every item below is a prerequisite, and no
+Track A stage unlocks any of them.**
+
+| Prerequisite | Decision |
+|---|---|
+| Target authorization | §15 item 3 (allowlist mechanism, format and location) |
+| Allowlist administration and integrity | §15 item 12 |
+| Administrative identity separation | §15 item 16 |
+| Credential handling | §15 item 5 |
+| Restore isolation | §15 item 13, then validated by controlled testing |
+| Empty-target validation demonstrated | §15 item 6, plus §16 step 12 against a real PostgreSQL 18 database |
+| Client-key policy | §15 items 15 and 18 |
+| Child environment | §15 item 17 |
+| Windows restore | Prohibited while Windows ACL and handle verification are `NOT VERIFIED` (§5.9.1, §5.9.2 check 9, §5.9.5) |
+
+| Stage | Prerequisite | Proposed label today |
+|---|---|---|
+| B1 — coding and offline tests | Every prerequisite above | NOT AUTHORIZED |
+| B2 — controlled validation on a disposable loopback instance | B1, plus approved isolation and demonstrated empty-target validation | NOT AUTHORIZED |
+| B3 — restore on a real target | B2, plus validated isolation evidence and owner acceptance | PRODUCTION USE NOT AUTHORIZED |
+
+**Nothing in this section authorizes work.** Track A completion does not imply Track B. No label
+is applied without an explicit owner decision recorded in §15 (item 19).
+
 ---
 
 ## 6. Owner decision register
@@ -1074,11 +1187,12 @@ and a collision is rejected. Both rules cannot hold. The corrected policy:
 | Allowlist TOCTOU handling | Open without following links, pin the opened file's identity, validate content from that handle, recheck metadata (§5.9.5; §5.9.2 check 10 describes the same sequence) | Safety requirement (new in Task 05C, aligned in Task 05D) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
 | Allowlist read-integrity wording | One read from one pinned handle, then a path identity and metadata recheck; no claim that a hash detects every concurrent modification (§5.9.2 check 10, §5.9.5) | Internal consistency correction (Task 05D) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
 | SSL credentials | Database password and `sslpassword` handled separately; a target that requires `sslpassword` is refused (§5.8.6) | No existing mechanism in the repository | **REQUIRES OWNER DECISION — no `sslpassword` mechanism proposed** |
-| Encrypted SSL client keys | Refused whenever a passphrase could be required, including when `sslpassword` is absent or blank; the database password is never reused; an unspecified `sslkey` that resolves to an existing default key file is refused (§5.8.10) | No non-interactive passphrase mechanism and no test evidence in the repository | **REQUIRES OWNER DECISION — refusal policy proposed, no mechanism** |
+| SSL client keys | **No client key is accepted in the initial version:** `sslpassword` (empty or not), `sslkey` or `sslcert` set, or a default key file present while `sslkey` is unset is exit 2; an absent encryption marker is never accepted as proof (§5.8.10) | No preflight check can establish that a key cannot ask for a passphrase; no test evidence in the repository | **REQUIRES OWNER DECISION — refusal policy proposed, no mechanism** |
 | Child-process environment | Empty base plus an explicit variable allowlist; all `PG*` variables removed (§5.8.8) | libpq environment fallback documented by PostgreSQL | **REQUIRES OWNER APPROVAL — needs host verification** |
-| Restore isolation | Fresh unused target, `REVOKE CONNECT` defence in depth, pre-restore `pg_stat_activity` check; no exclusivity guarantee | §5.10.2 (new mechanism) | **UNRESOLVED — owner must choose an approach** |
+| Restore isolation | No real-target safety claim until the owner approves isolation and controlled testing validates it; preferred design is an isolated disposable instance reachable only by the restore process; otherwise refuse or stay unapproved | §5.10.2 (new mechanism, restated in Task 05E) | **UNRESOLVED — owner must choose an approach; real-target restore NOT AUTHORIZED** |
 | Empty-target definition | Enumerated allowed object set (system catalogs, `public` schema with no objects, `plpgsql`) | §5.10.1 (new in Task 05B) | Requires owner confirmation |
 | Completed backup artifacts | Immutable; non-empty destination refused; no overwrite option | §5.11 (new in Task 05B) | Requires owner confirmation |
+| Implementation authorization | Two independent tracks (backup, restore) with separate prerequisites; no track authorized today | §5.12 (new in Task 05E) | **NOT AUTHORIZED — owner decision required per track** |
 
 No decision is marked APPROVED. All are proposals.
 
@@ -1122,10 +1236,10 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
   (§5.8.2) and written to a protected temporary libpq password file (§5.8.3), which reaches
   `pg_dump` only through `PGPASSFILE`. The mode is fixed before the subprocess starts: M1 or M2
   (§5.8.7). A DSN that carries `sslpassword` is refused (exit 2), because no supported
-  mechanism supplies it (§5.8.6). The client-key material is then checked under §5.8.10 before
-  `pg_dump` starts: an encrypted key, an unverifiable key format, or an unspecified `sslkey`
-  that resolves to an existing default key file is a refusal, and the database password is
-  never used as a key passphrase. The `pg_dump` argument vector carries a password-free conninfo
+  mechanism supplies it (§5.8.6). Any client-key configuration is then refused under §5.8.10
+  before `pg_dump` starts: `sslkey`, `sslcert` or `sslpassword` set (empty or not), or an unset
+  `sslkey` that resolves to an existing default key file. The database password is never used as
+  a key passphrase. The `pg_dump` argument vector carries a password-free conninfo
   built from item 2 with `password` and `sslpassword` removed, and the child environment is
   built from an empty base (§5.8.8).
 - **Backup format:** custom format (`-Fc`) by default for compactness and parallel restore;
@@ -1202,14 +1316,17 @@ or approves an allowlist entry.
   the database and never issues `DROP`, `TRUNCATE`, or `CREATE DATABASE`.
 - **Isolation precondition:** before the restore the tool checks `pg_stat_activity` for other
   backends on the target and refuses (exit 3) when any exist. It states in its output that
-  exclusivity is an operator precondition, not a guarantee (§5.10.2).
+  exclusivity is an operator precondition, not a guarantee, and it makes no real-target safety
+  claim (§5.10.2). Where the approved isolation approach (§15 item 13) cannot be established for
+  the run, the restore is refused (exit 2).
 - **Credential handling:** as in §5.8. The target value is read once into a local variable;
   the sanitized mapping comes from `parse_dsn`; the database password is read separately from
   the original value (§5.8.2). `pg_restore` receives a password-free conninfo in its argument
-  vector, and the password only through `PGPASSFILE`, and is invoked with `--no-password`. A
-  target that needs `sslpassword` is refused (§5.8.6); an encrypted client key that could need
-  a passphrase is refused even when `sslpassword` is absent or blank (§5.8.10); the child
-  environment is built from an empty base (§5.8.8).
+  vector, and the password only through `PGPASSFILE`, and is invoked with `--no-password`.
+  Refused: any `sslpassword`, and any client key at all — `sslkey` or `sslcert` set, or a
+  default key file present while `sslkey` is unset — because no preflight check can establish
+  that the key cannot ask for a passphrase (§5.8.6, §5.8.10). The child environment is built
+  from an empty base (§5.8.8).
 - **Restore execution:** invoke `pg_restore` against the target; capture exit status; refuse
   to proceed if the restore reports errors. `--exit-on-error` (`-e`) is required so a partial
   restore is detected rather than ignored.
@@ -1240,7 +1357,7 @@ or approves an allowlist entry.
    `passfile=` or `service=` parameter in item 1 is also a refusal (§5.8.7).
 5. Fix the credential mode (§5.8.7) and build the child environment from an empty base
    (§5.8.8). No `PG*` variable is inherited. The client-key check of §5.8.10 also runs here,
-   before any subprocess: a run that could need a key passphrase is refused (exit 2).
+   before any subprocess: any client-key configuration is refused (exit 2).
 6. In mode M1: create the password file per §5.8.3, verify its protection, set `PGPASSFILE` for
    the child, run the subprocess, and delete the file in `finally`. If protection cannot be
    verified, refuse before the subprocess starts (§5.8.4).
@@ -1296,11 +1413,17 @@ or approves an allowlist entry.
 - **Database password and SSL key password are separate:** the password file carries the
   database password only; a target needing `sslpassword` is refused (§5.8.6). Neither value
   appears in `argv`, a log, an exception or a manifest.
-- **Encrypted client keys are refused, not detected:** `--no-password` is not claimed to
-  suppress an OpenSSL passphrase request. A key that could need a passphrase — including when
-  `sslpassword` is absent or blank, or when an unset `sslkey` resolves to an existing default
-  key file — is refused before the child starts. No passphrase is reused, prompted, logged or
-  stored (§5.8.10).
+- **No SSL client key is accepted, and none is inferred safe:** `--no-password` is not claimed
+  to suppress an OpenSSL passphrase request. `sslpassword` (empty or not), `sslkey`, `sslcert`,
+  or an unset `sslkey` that resolves to an existing default key file is refused before the child
+  starts. An absent encryption marker is never treated as proof. No passphrase is reused,
+  prompted, logged or stored (§5.8.10).
+- **No real-target restore safety claim:** the elements in §5.10.2 are separate. The tool never
+  states that the empty-target check, `REVOKE CONNECT` or the activity check makes a real target
+  safe, and it refuses (exit 2) where the approved isolation approach cannot be established.
+  Windows restore stays refused while ACL and handle verification are `NOT VERIFIED`.
+- **Authorization is tracked, not implied:** backup and restore have separate tracks (§5.12).
+  No stage is authorized today, and neither tool claims an authorization it does not have.
 - **Child environment is not inherited:** only `PATH`, `SYSTEMROOT`/`WINDIR`, `PGPASSFILE` and a
   fixed `PGAPPNAME` are passed; every other `PG*` variable is absent, so an inherited variable
   cannot change the target or supply a credential (§5.8.8).
@@ -1348,7 +1471,7 @@ Stable across both tools:
 |---|---|
 | 0 | Success |
 | 1 | Unexpected internal error |
-| 2 | Invalid arguments / configuration refusal (missing DSN, unsafe or unapproved target, ambiguous identity, ambiguous credential mode, unsupported SSL private-key password, encrypted or unverifiable SSL client key, target not on allowlist, allowlist integrity or ownership failure, allowlist changed during the run, non-empty backup destination, confirmation mismatch, missing executable, unverifiable permission control) |
+| 2 | Invalid arguments / configuration refusal (missing DSN, unsafe or unapproved target, ambiguous identity, ambiguous credential mode, unsupported or any present SSL client-key material, restore isolation not established, target not on allowlist, allowlist integrity or ownership failure, allowlist changed during the run, non-empty backup destination, confirmation mismatch, missing executable, unverifiable permission control) |
 | 3 | Contention (advisory lock held, or another backend connected to the restore target) |
 | 4 | Database unavailable / connection or authentication failure |
 | 5 | Backup or restore operation failure |
@@ -1410,8 +1533,11 @@ success or warning code.
   as safe.
 - *(05D)* Encrypted client key without any `sslpassword` → exit 2; the run is refused before the
   child starts.
-- *(05D)* Unencrypted PEM client key with an explicit `sslkey` → the documented permitted path;
-  the run continues and the key's contents never appear.
+- *(05E)* Unencrypted PEM client key with an explicit `sslkey` → exit 2. No client key is
+  accepted in the initial version, so the Task 05D "permitted path" is removed; the key's
+  contents never appear.
+- *(05E)* Unsupported or unrecognized key format → exit 2.
+- *(05E)* `sslcert` set with `sslkey` unset → exit 2; the default key path may carry the key.
 - *(05D)* Missing, unreadable, non-regular or unrecognized-format key file → exit 2.
 - *(05D)* `sslkey` unset and a key file present at the platform default path → exit 2; `sslkey`
   unset and no file there → the run continues.
@@ -1475,6 +1601,10 @@ success or warning code.
 - *(05D)* Restore with `sslpassword` (empty or not), or with a client key that could need a
   passphrase → exit 2 before any connection; the same client-key rules apply as in the backup
   flow.
+- *(05E)* Restore where the approved isolation approach cannot be established for the run →
+  exit 2, before the connection, and no safety claim is printed.
+- *(05E)* Restore output never turns the empty-target check, `REVOKE CONNECT` or the
+  `pg_stat_activity` check into a statement that the target is safe.
 
 ### Integration
 
@@ -1515,11 +1645,14 @@ Existing documentation to be updated (in a future implementation task, not now):
 be).
 
 - The runbook must also record the administrative identity for the allowlist, the credential
-  mode a normal run uses, the client-key passphrase policy (§5.8.10), and the fact that Windows
+  mode a normal run uses, the client-key refusal policy (§5.8.10), and the fact that Windows
   restore is refused until ACL verification is implemented (§5.8.7, §5.9.1, §15 items 12 and
-  18).
+  18). It must also record that no SSL client key is accepted, that no restore on a real target
+  is authorized until isolation is approved and validated (§5.10.2), and which Track A and
+  Track B stages are authorized (§5.12).
 
-No documentation is modified by Task 05A, Task 05B, Task 05C or Task 05D except this document.
+No documentation is modified by Task 05A, Task 05B, Task 05C, Task 05D or Task 05E except this
+document.
 
 ---
 
@@ -1546,21 +1679,27 @@ No documentation is modified by Task 05A, Task 05B, Task 05C or Task 05D except 
 - **No SSL private-key password mechanism exists:** a target that needs `sslpassword` is
   refused. This blocks restore for any deployment that uses an encrypted client key, and it is
   an owner decision (§15 item 15).
-- **Encrypted client keys are refused without reliable detection:** the marker test in §5.8.10
-  inspects the file header only. It is not a cryptographic proof, so a permitted unencrypted PEM
-  key is accepted on the strength of an inspection, not a guarantee. The default key path is
-  resolved from platform documentation (`NOT VERIFIED` here), and whether an OpenSSL build fails
-  at once instead of blocking when no console exists is `NOT VERIFIED`. A deployment that uses
-  client certificates with encrypted keys cannot run until item 18 is decided.
+- **No SSL client key is supported in the initial version:** every `sslpassword`, `sslkey` or
+  `sslcert` configuration is refused, as is a default key file found while `sslkey` is unset
+  (§5.8.10). This blocks any deployment that uses client certificates, and it is an owner
+  decision (items 15 and 18). The marker inspection is a classification aid only, never an
+  acceptance test; the default key path comes from platform documentation (`NOT VERIFIED`
+  here), and whether an OpenSSL build fails at once instead of blocking when no console exists
+  is `NOT VERIFIED`.
 - **Child-environment allowlist is unverified on the host:** the minimal variable set in §5.8.8
   must be proven sufficient for `pg_dump`/`pg_restore` on the validated Windows host. Until
   then, an unexpected loader or locale dependency is possible.
 - **Credential mode M2 is not a safety claim:** a run with no tool-supplied password relies on
   server-side authentication that the tool cannot inspect. Its output says so.
-- **Restore exclusivity cannot be guaranteed:** PostgreSQL offers no supported mechanism that
+- **Restore isolation is not established:** PostgreSQL offers no supported mechanism that
   gives one session exclusive write control over a database for a multi-statement
-  `pg_restore`. The fresh-target precondition and the `pg_stat_activity` check reduce the race
-  but do not remove it; a session that connects later is not detected (§5.10.2).
+  `pg_restore`. The empty-target check, `REVOKE CONNECT` and the `pg_stat_activity` check are
+  separate measures; none is a safety claim, and a session that connects later is not detected.
+  Real-target restore stays PRODUCTION USE NOT AUTHORIZED until the owner approves an isolation
+  approach and controlled testing validates it (§5.10.2, §5.12).
+- **Neither implementation track is authorized:** backup and restore are governed separately
+  (§5.12). No owner decision is recorded, so no stage may start, and synthetic-data backup work
+  would not unlock restore work.
 - **Empty-target definition is a proposal:** the allowed object set in §5.10.1 must be
   confirmed against a real freshly created PostgreSQL 18 database in the implementation task.
   A catalog difference would make the tool refuse a legitimate target rather than damage one,
@@ -1586,8 +1725,10 @@ No documentation is modified by Task 05A, Task 05B, Task 05C or Task 05D except 
 
 ## 15. Unresolved owner decisions
 
-All items in §6 remain unresolved. Implementation must not begin until the owner confirms or
-revises each one. In particular:
+All items in §6 remain unresolved. No item is approved, and silence is not approval.
+Implementation follows the two independent tracks in §5.12: backup work needs items 1, 5 and 17
+first (item 2 as well if Option A is chosen), and restore work needs every item that track
+lists. In particular:
 
 1. **Encryption:** Option A (mandatory) or Option B (deferred with written acceptance)?
 2. **Encryption mechanism and dependency** (only if Option A), including key storage, access,
@@ -1608,9 +1749,11 @@ revises each one. In particular:
     change process, the file location outside the project tree, and how Windows protection is
     confirmed, given that ACL verification is `NOT VERIFIED` today. Until this is approved the
     allowlist is a safety aid, not an authorization boundary.
-13. **Restore isolation approach** (Task 05B): accept the documented operational precondition
-    (§5.10.2), or require an isolated disposable instance that only the restore process can
-    reach. No hard exclusivity guarantee is available today.
+13. **Restore isolation approach** (Task 05B; restated in Task 05E): approve an isolated
+    disposable instance that only the restore process can reach, together with the controlled
+    test that will validate it, or record explicitly that no real-target restore is approved.
+    The documented operational precondition alone is not a safety claim (§5.10.2). No hard
+    exclusivity guarantee is available today.
 14. **Backup overwrite in a future phase** (Task 05B): confirm that completed artifacts stay
     immutable. If the owner ever wants an overwrite or retention-pruning capability, it is a
     separate, explicitly authorized change.
@@ -1624,41 +1767,61 @@ revises each one. In particular:
     repository does not have yet (§5.9.1).
 17. **Child-environment allowlist** (Task 05C): approve the exact variable set in §5.8.8 after
     it is proven sufficient on the validated host, or name the additions the owner accepts.
-18. **Encrypted SSL client key without `sslpassword`** (Task 05D): approve the conservative
-    refusal in §5.8.10, or approve a secure non-interactive passphrase mechanism with its key
-    handling, or confirm that no deployment uses a client key that can require a passphrase.
-    The default key-path policy and the marker test need a decision together with item 15.
+18. **SSL client keys** (Task 05D; strengthened in Task 05E): approve the initial version's
+    refusal of every client key — `sslpassword`, `sslkey`, `sslcert`, and a default key file
+    when `sslkey` is unset (§5.8.10) — or approve a mechanism that includes a preflight check
+    with established, testable behaviour, or confirm that no deployment uses a client
+    certificate at all. Accepting a key because no encryption marker was found is not an option
+    this design offers.
+19. **Implementation authorization per track** (Task 05E): record which Track A stage and
+    which Track B stage, if any, are authorized, using the labels in §5.12. Track A work does
+    not authorize Track B.
 
 ---
 
 ## 16. Implementation task breakdown (future, not authorized)
 
-1. Owner resolves §15 items 1–5 before any code is written.
-2. Owner confirms the remaining policy defaults (§6).
-3. Implement `tools/db_backup.py` per §7 and §5.8.
-4. Implement `tools/db_restore.py` per §8 with every gate in §5.9.
-5. Add offline unit tests and opt-in integration tests per §12, including the credential and
-   allowlist cases.
-6. Execute validation against a disposable PostgreSQL instance (Task 03 isolation discipline).
-7. Update documentation per §13, including the owner's encryption decision.
-8. Record evidence and seek owner acceptance before claiming remediation.
-9. Owner provisions the allowlist and the isolation arrangement of §5.9.1 and §5.10.2 before
-   the restore tool is run against any target at all.
-10. Verify the empty-target object set (§5.10.1) against a freshly created PostgreSQL 18
-    database before relying on it.
-11. Prove the §5.8.8 child-environment allowlist on the validated host, including the poisoned
-    parent-environment test, and confirm the M1/M2 behavior of §5.8.7.
-12. Implement and test the allowlist ownership/permission and handle-identity checks (§5.9.2
-    check 9, §5.9.5) on the target platform before restore is enabled there.
-13. Implement and test the client-key checks of §5.8.10 on the target platform: default key
-    path resolution, the encryption-marker test, the permitted unencrypted PEM case, and the
-    no-console failure behaviour.
+The sequence follows the two tracks of §5.12. No step is authorized today, and a Track A step
+does not unlock a Track B step.
 
-No step is executed by Task 05A, Task 05B, Task 05C or Task 05D.
+**Track A — backup CLI**
+
+1. Owner records the Track A stage that is authorized and resolves §15 items 1, 5 and 17 (item
+   2 as well if Option A is chosen).
+2. Implement `tools/db_backup.py` per §7 and §5.8, with all client-key material refused per
+   §5.8.10.
+3. Add offline unit tests and opt-in integration tests for the backup path per §12.
+4. Owner resolves items 7, 8, 9, 10 and 11 before any backup is represented as
+   production-capable.
+
+**Track B — restore CLI (independent of Track A)**
+
+5. Owner records the Track B stage that is authorized and resolves §15 items 3, 5, 6, 12, 13,
+   15, 16, 17 and 18.
+6. Implement `tools/db_restore.py` per §8 with every gate in §5.9.
+7. Add offline unit tests and opt-in integration tests per §12, including the credential,
+   allowlist and client-key cases.
+8. Execute controlled validation on a disposable loopback instance (Task 03 isolation
+   discipline) and record the isolation evidence that §5.10.2 requires.
+9. Update documentation per §13, including the owner's encryption decision.
+10. Record evidence and seek owner acceptance before any production-use claim.
+11. Owner provisions the allowlist and the isolation arrangement of §5.9.1 and §5.10.2 before
+    the restore tool is run against any target at all.
+12. Verify the empty-target object set (§5.10.1) against a freshly created PostgreSQL 18
+    database before relying on it.
+13. Prove the §5.8.8 child-environment allowlist on the validated host, including the poisoned
+    parent-environment test, and confirm the M1/M2 behavior of §5.8.7.
+14. Implement and test the allowlist ownership/permission and handle-identity checks (§5.9.2
+    check 9, §5.9.5) on the target platform before restore is enabled there.
+15. Implement and test the client-key refusal path of §5.8.10 on the target platform: default
+    key path resolution, refusal of `sslkey`, `sslcert` and `sslpassword`, and the no-console
+    failure behaviour.
+
+No step is executed by Task 05A, Task 05B, Task 05C, Task 05D or Task 05E.
 
 ---
 
-## 17. Correction history (Task 05A to Task 05D)
+## 17. Correction history (Task 05A to Task 05E)
 
 Task 05A is a documentation-only correction. It changes no code, no test, no ledger, and no
 other document.
@@ -1730,29 +1893,54 @@ immutable completed artifacts, no destructive restore, the isolation recommendat
 seven-gate restore sequence, the Windows and POSIX `NOT VERIFIED` statements, and the R-07
 status.
 
+### Correction history (Task 05E)
+
+Task 05E is documentation-only. It keeps every Task 05A, 05B, 05C and 05D correction and
+changes no code, test, ledger or other document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **A — Fail-closed client-key policy** | §1, §4.1 (FR-24), §5 table, §5.8.2 (step 6), §5.8.7 (refusal row), §5.8.9 (item 9), §5.8.10 (rewritten rule list and detection limits), §6, §7.2, §8.2, §8.3 (step 5), §9, §11, §12, §13, §14, §15 (item 18), §16, §18 | Task 05D still accepted a key when an inspection found no encryption marker, which is not evidence of an unencrypted key. The initial version now accepts no client key at all; the marker test may classify a refusal and never clears a run |
+| **B — Backup and restore authorization tracks** | §1, §4.1 (FR-25), §5 table, new §5.12, §6, §15 (intro, item 19), §16 (rewritten), §18 | §15 blocked all implementation until every decision was resolved, while §18 allowed synthetic-data backup work. Two independent tracks now state what unlocks what, with explicit status labels, and neither is authorized today |
+| **C — Restore isolation and real-target safety** | §1, §4.1 (FR-26), §5 table, §5.10 (heading), §5.10.2 (rewritten), §6, §8.2, §9, §12, §13, §14, §15 (item 13), §18 | One paragraph described a restore as safe under an operational precondition, while §18 forbade that description. No real-target safety claim is permitted until isolation is approved and validated; the five separate elements are tabulated; the isolated disposable instance is the preferred design |
+| Consistency audit | Whole document | Reconciled every `sslpassword`, `sslkey`, `sslcert`, marker, client key, authorization, track, isolation, `REVOKE CONNECT`, `pg_stat_activity`, `NOT VERIFIED` and `R-07` occurrence; the Task 05D permitted-key test row was replaced by refusal rows; exit 2 wording, tests and owner decisions match |
+
+Unchanged by Task 05E: the encryption alternatives (neither selected), retention, scheduling,
+offsite prohibition, version policy, dump scope, role/grant policy, empty-target-only restore,
+immutable completed artifacts, no destructive restore, the seven-gate restore sequence, the
+allowlist ownership and read-integrity rules, the database-password mechanism, the child
+environment, the Windows and POSIX `NOT VERIFIED` statements, and the R-07 status.
+
 ---
 
 ## 18. Recommendation
 
-**NEEDS OWNER DECISIONS.**
+**NEEDS OWNER DECISIONS. NO IMPLEMENTATION TRACK IS AUTHORIZED.**
 
-The design is now internally consistent, and the remaining gaps are owner decisions and evidence
-gaps, not contradictions. Implementation must not start until the owner resolves §15 items 1–5
-and 12–18 and confirms the policy defaults in §6. Five items are prerequisites rather than
-preferences: the allowlist administration mechanism (item 12), the SSL credential decisions
-(items 15 and 18), the administrative identity separation (item 16), and the restore isolation
-approach (item 13). Until they are settled, the backup tool can be built and tested on synthetic
-data, but the restore tool must not be described as safe for a real target, and it refuses on
-Windows.
+The design is internally consistent after Task 05E, and the remaining gaps are owner decisions
+and evidence gaps, not contradictions. The two tracks in §5.12 replace the earlier single
+"implementation must not begin" rule:
+
+- **Track A (backup):** NOT AUTHORIZED. The owner must first confirm items 1, 5 and 17 (item 2
+  as well if Option A is chosen) and record the stage. Later stages need items 7–11. No stage is
+  production-ready until validation evidence and owner acceptance exist.
+- **Track B (restore):** NOT AUTHORIZED. Every prerequisite in §5.12 applies. Real-target
+  restore is PRODUCTION USE NOT AUTHORIZED until the isolation approach (item 13) is approved
+  and validated by controlled testing. Windows restore stays prohibited while ACL and handle
+  verification are `NOT VERIFIED`.
+
+Nothing in this design permits a client key: `sslpassword`, `sslkey`, `sslcert` or a default key
+file is a refusal, because no available check can establish that a key cannot ask for a
+passphrase (item 18).
 
 R-07 remains OPEN. No implementation, test, database operation, or documentation change outside
-this file was performed by Task 05A, Task 05B, Task 05C or Task 05D.
+this file was performed by Task 05A, Task 05B, Task 05C, Task 05D or Task 05E.
 
 ---
 
 ## Final verification
 
-- Document re-read: yes, after the Task 05B, Task 05C and Task 05D edits.
+- Document re-read: yes, after the Task 05B, Task 05C, Task 05D and Task 05E edits.
 - The password file is never described as supplying `sslpassword`; that case is a refusal.
 - A run without a tool-supplied password is described as "no tool-supplied password", never as
   a passwordless or safe connection.
@@ -1763,6 +1951,12 @@ this file was performed by Task 05A, Task 05B, Task 05C or Task 05D.
   §5.9.5 describe the same single-handle read plus path recheck.
 - An encrypted SSL client key is refused when a passphrase could be required, including when
   `sslpassword` is absent or blank; the database password is never reused as a key passphrase.
+- No SSL client key is accepted at all: `sslpassword`, `sslkey`, `sslcert` and a default key file
+  are refusals, and an absent encryption marker is never treated as proof of an unencrypted key.
+- Backup and restore authorization are separate tracks (§5.12), no track is authorized, and no
+  unresolved owner decision is recorded as approved.
+- No real-target restore safety claim appears anywhere; isolation is an open limitation until it
+  is approved and validated (§5.10.2).
 - `--no-password` is not described as suppressing an OpenSSL client-key passphrase request.
 - No `--overwrite` or `--allow-non-empty` option remains anywhere except in the prohibition
   statements and the correction history.
@@ -1772,7 +1966,8 @@ this file was performed by Task 05A, Task 05B, Task 05C or Task 05D.
 - Completed backup artifacts are immutable in every section that mentions them.
 - Encryption, retention, scheduling, offsite storage and version policy are unchanged.
 - Restore isolation and Windows allowlist protection are recorded as open limitations, not as
-  guarantees.
+  guarantees; the empty-target check, `REVOKE CONNECT` and the activity check are listed as
+  separate elements, not as a safety claim.
 - Every proposed requirement is traceable to repository evidence or labeled as a proposal.
 - All unresolved owner decisions are visible (§6, §15).
 - No credential, password, or real secret appears in this document.
