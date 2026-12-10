@@ -4,8 +4,8 @@
 **Task:** P8.6 Task 05 (revised by Task 05A) — PostgreSQL Backup and Restore Requirements and Design
 **Finding under design:** R-07 (Medium) — No PostgreSQL dump/restore tooling
 **Date of design:** 2026-12-08
-**Revision:** 2026-12-09 (Task 05I — level L1 needs the explicit owner authorization of §15 item 19 and no other item; the L1 status stays `NOT AUTHORIZED`; see §17)
-**Previous revisions:** 2026-12-09 (Task 05G — four authorization levels that separate synthetic-only work from real-data backup, fixed Option A backup sequence, current-revision wording); 2026-12-09 (Task 05F — conditional encryption behavior and manifest encryption record); 2026-12-09 (Task 05E — fail-closed SSL client-key policy, separate backup/restore authorization tracks and restore-isolation safety wording); 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment); 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
+**Revision:** 2026-12-10 (Task 05N — prerequisite-scope correction: level L3 is stated as inheriting every L2 prerequisite, items 10 and 11 are stated as level L4 prerequisites, items 15 and 18 as Track B prerequisites only, and item 14 as the retention-time immutability confirmation that leaves §5.11 immutability in force for an L2 artifact; no decision is recorded; see §17)
+**Previous revisions:** 2026-12-10 (Task 05M — consistency corrections to Task 05L: the authorization is stated as a **proposed** process control outside the tools, pending §15 item 19 (§5.12.3); item 14 is stated as an A2 prerequisite at L3 and above only; §15 item 19 lets the owner record that no stage or level is authorized); 2026-12-10 (Task 05L — consolidated design-review corrections: the stage prerequisite lists name §15 items 4, 14 and 20, the Windows ACL refusal is stated for backup as well as restore, and three cross-references and one exit-code bullet are corrected; no decision is recorded); 2026-12-09 (Task 05I — level L1 needs the explicit owner authorization of §15 item 19 and no other item; the L1 status stays `NOT AUTHORIZED`); 2026-12-09 (Task 05G — four authorization levels that separate synthetic-only work from real-data backup, fixed Option A backup sequence, current-revision wording); 2026-12-09 (Task 05F — conditional encryption behavior and manifest encryption record); 2026-12-09 (Task 05E — fail-closed SSL client-key policy, separate backup/restore authorization tracks and restore-isolation safety wording); 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment); 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
 **Document path:** `docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md`
 
 This document is a requirements and technical design. It does not implement `tools/db_backup.py`
@@ -66,7 +66,18 @@ item 19, and the current-revision statements name Task 05H. Task 05I corrects on
 finding: §5.12.2, the Track A table, §6, §15 and §18 said that L1 needs "no §15 item", which read
 as if stage A1a were authorized by itself. L1 now needs the explicit owner authorization recorded
 under §15 item 19 and no other item, its status stays `NOT AUTHORIZED`, and no level, stage or
-encryption decision is granted.
+encryption decision is granted. Task 05L applies the findings of the Task 05K review as
+documentation corrections: it proposes the owner authorization as a process control outside the
+tools, pending §15 item 19 (§5.12.3), completes the stage prerequisite lists for items 4, 14 and 20, states the
+Windows ACL refusal for backup as well as restore, defines the artifact that sits beside exit 9,
+names the record of an Option B written acceptance, defines the `--verify-only` gate set,
+attaches the destination approval to item 1, and corrects three cross-references and one
+exit-code bullet. It records no owner decision and changes no authorization status. Task 05M
+corrects four consistency defects left by Task 05L: the process-control model is marked as a
+proposal and not as a settled rule (§5.12.3), item 14 is stated as an A2 (L3 and above)
+prerequisite only (§5.12, §15), §15 item 19 states that the owner may record that no stage or
+level is authorized, and the disposition counts and severity labels of the Task 05L report are
+corrected. Task 05M records no decision either.
 
 **Recommendation: NEEDS OWNER DECISIONS.** No authorization level and no implementation track
 is authorized today (§5.12.1). Level L1 needs the owner's explicit authorization recorded under
@@ -339,7 +350,10 @@ choose one. **This document selects neither.**
 - The initial tooling may write **unencrypted** artifacts only to a local destination that the
   owner has approved as restricted.
 - The owner must explicitly accept the limitation in writing before the tool is used on any
-  non-synthetic data.
+  non-synthetic data. The written acceptance is recorded as an entry in
+  `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md` that quotes the exposure accepted and the destination
+  approved under §15 item 1; no other record form is defined, and the manifest field of §7.3 is
+  written only after that entry exists (Task 05L).
 - The documented exposure risks are: anyone who can read the destination can read all
   metadata (user names, employee identifiers, session records); a copied artifact stays
   readable forever; backup media disposal is uncontrolled.
@@ -522,6 +536,11 @@ If this mechanism is retained, the file must satisfy every rule below.
   and then read back and verified before the secret is written. If that verification is not
   available, the tool **refuses** and writes nothing (exit 2). This is `NOT VERIFIED` for
   this repository today (§5.2, §14).
+- **Backup consequence of the ACL gap (Task 05L).** The refusal above applies to the backup
+  path as well as the restore path. On a host where the ACL cannot be set and read back, every
+  backup whose DSN carries a database password is refused (exit 2) at level L2 and above, so
+  Track A cannot reach L2, L3 or L4 there until an ACL mechanism is implemented and tested or
+  §15 item 5 approves another credential mechanism (§14, §18).
 - **Handoff:** the path reaches the child only through the child environment variable
   `PGPASSFILE`. It is never in `argv` and never in a conninfo string.
 - **Non-interactive:** every subprocess runs with `--no-password` (`-w`), so a missing or
@@ -538,6 +557,14 @@ If this mechanism is retained, the file must satisfy every rule below.
   one case only; it is never retried with a different mechanism.
 - **Verification:** the tool confirms the file is gone before it reports exit 0. A file it
   cannot confirm as removed downgrades the result to exit 9.
+- **A published artifact beside exit 9 (Task 05L).** A cleanup or verification failure that
+  downgrades the result to exit 9 does not remove a published backup and does not invalidate it.
+  The published directory stays complete and **unattested**: the tool reports that the artifact
+  was published and that the run is unconfirmed, and it never describes that artifact as a
+  completed backup. The acceptance path is the restore tool's content check of §7.5.4 (manifest
+  plus every listed artifact with matching size and SHA-256); an artifact that fails that check,
+  or that the operator cannot attribute to this run, is quarantined by the owner, never deleted
+  or repaired by the tool (§7.5.3 stage 9).
 
 **Documented residual risk.** A `finally` block cannot run after a hard process kill
 (`TerminateProcess`, container stop, power loss). Task 03 observed a Windows console control
@@ -867,6 +894,12 @@ by a named administrative account, one that the operator uses for administration
 running the application or the backup/restore tools. The deployment owner authorizes that
 account. No person is named here; the runbook names the account.
 
+**Two required inputs (Task 05L).** §5.9.2 check 3 and check 9 compare against two values that
+the tool must read: the **protected allowlist directory** and the **administrative identity
+recorded for this deployment**. Both are deployment inputs that §15 item 16 must name. Until
+that item is recorded the design defines no default for either, and a check that cannot be
+performed is a refusal (§NFR-6), never a pass.
+
 **Runtime identity.** The tools run as a different, less privileged account: the account that
 runs the application and the tests. That account has **read-only** access to the allowlist and
 no write access to its directory or to any parent directory in the protected chain.
@@ -946,6 +979,9 @@ the target:
    case is `NOT VERIFIED` and the tool **refuses the restore**. An administrative promise is not
    accepted in place of verification: restore does not run on Windows until an ACL mechanism is
    implemented and tested (§15 item 12).
+   The expected owner and the protected directory that this check and check 3 compare against are
+   the two inputs named in §5.9.1 and approved under §15 item 16 (Task 05L); the tool has no
+   built-in default for either.
 10. **Read failure or unstable content (rewritten in Task 05D).** An I/O error, a short read, or
     a file that ends before its reported length is refused. The content, its length and its
     SHA-256 come from **one** handle, opened once (§5.9.5 steps 1–3); the tool does not read
@@ -1081,7 +1117,8 @@ therefore reject a legitimate fresh database. The acceptable object set is enume
 - The `plpgsql` extension, which PostgreSQL installs by default and requires.
 - Default privileges, default tablespaces, and the database's own `pg_database` row.
 
-**Refusal conditions. Any one is exit 2, before the restore starts:**
+**Refusal conditions. Any one is a refusal before the restore starts: exit 2 for every
+condition below except the last, which is exit 3 (contention, §5.10.2):**
 
 - Any relation in a non-system schema: table, partitioned table, view, materialized view,
   foreign table, sequence, index other than a system index, or composite type.
@@ -1098,7 +1135,7 @@ therefore reject a legitimate fresh database. The acceptable object set is enume
   true.
 - The target cannot be enumerated: a query error, a missing privilege, a statement timeout, or
   an unreadable catalog is a refusal, never a pass.
-- Another backend is connected to the target (§5.10.2).
+- Another backend is connected to the target — **exit 3**, not exit 2 (§5.9 gate 7, §5.10.2).
 
 The check runs as one read-only `REPEATABLE READ` snapshot so all catalog reads agree. It takes
 no lock on any user object, and it creates nothing.
@@ -1201,6 +1238,15 @@ and a collision is rejected. Both rules cannot hold. The corrected policy:
    §7.5.3).
 8. A future overwrite capability, if the owner wants one, is a separate owner decision
    (§15 item 14) and is not part of this design.
+9. **Immutability applies at every level; item 14 confirms the retention-time policy
+   (Task 05N).** Rule 1 covers every completed artifact, including one that level L2 publishes
+   into its disposable destination and the run then removes (§5.12.1). That artifact is never
+   modified between publication and removal, and rules 2, 3 and 6 hold at L1 to L4 alike, so no
+   level has an overwrite path. §15 item 14 asks the owner to confirm that completed artifacts
+   stay immutable where they are **retained**, and whether a future overwrite or pruning
+   capability is wanted. That question can arise only where an artifact is kept, which is level
+   L3 and above. Item 14 is therefore a prerequisite of stage A2 and not of a run that retains
+   nothing — and that is not an exemption: an L2 artifact is immutable while it is published.
 
 ### 5.12 Implementation authorization tracks (Task 05E — proposed, requires owner approval)
 
@@ -1228,7 +1274,7 @@ includes the lower one. **No level is authorized today, and this document applie
 | Level | Activity | Database | Destination | Encryption decision needed |
 |---|---|---|---|---|
 | **L1 — synthetic-only development** | coding and offline unit tests | none: no connection and no subprocess that connects | none: no artifact is written or retained | No — item 1 is not a prerequisite |
-| **L2 — synthetic-data controlled validation** | running the tool against a disposable synthetic database | one disposable, loopback-only instance with synthetic data only, under the Task 03 discipline | a disposable directory that the run removes; no artifact is copied, retained, published or moved off the host | No — item 1 is not a prerequisite |
+| **L2 — synthetic-data controlled validation** | running the tool against a disposable synthetic database | one disposable, loopback-only instance with synthetic data only, under the Task 03 discipline | a disposable destination directory the tool publishes into and the run removes; nothing is copied elsewhere, retained or moved off the host (Task 05L) | No — item 1 is not a prerequisite |
 | **L3 — real application metadata backup** | a backup of the real metadata database | the application database | an owner-approved restricted destination | **Yes** — item 1, plus item 2 under Option A |
 | **L4 — production-capable backup operation** | scheduled or operator production use | the application database | the approved destination, with retention | Yes, plus the operational decisions |
 
@@ -1307,8 +1353,13 @@ decision gates it. Task 05H therefore removes them from L1 and keeps them at L2 
 
 **Why items 5 and 17 move to L2.** L2 is the first level that starts a real subprocess with a
 real credential, so it is the first level where the handoff mechanism and the child environment
-take effect. Stage A1b now names both items. Level L3 keeps item 1 and, under Option A, item 2.
-Level L4 keeps items 7–11. Nothing in L2, L3 or L4 is weakened by this change.
+take effect. Stage A1b now names both items and item 20, because the L2 run validates the
+publication boundary of §7.5.2 (Task 05L). Level L3 keeps every L2 prerequisite, because stage
+A2 requires A1b complete, and adds item 1, plus item 2 under Option A; stage A2 also needs
+item 20 for its own publication step and the immutability confirmation of item 14, because a
+completed artifact is retained only from L3 (§5.12; Task 05M, clarified in Task 05N). Level L4
+keeps every L3 prerequisite and adds items 7–11. Nothing in L2, L3 or L4 is weakened by this
+change.
 
 **Track B is unchanged.** Every prerequisite in the Track B table stays a prerequisite of stage
 B1, because a restore writes to a database and every gate is part of the code under test. Level
@@ -1321,14 +1372,19 @@ not authorize any Track B stage. No stage and no level is authorized by this tas
 | Stage | Level | Prerequisite decisions | Proposed label today |
 |---|---|---|---|
 | A1a — synthetic-only coding and offline tests, no database connection, no subprocess and no credential | L1 | **§15 item 19 only** — an explicit owner authorization naming stage A1a and level L1; no other item and no encryption decision; the L1 boundaries of §5.12.2 apply | NOT AUTHORIZED |
-| A1b — controlled validation against a disposable synthetic database | L2 | A1a complete, plus §15 items 5 and 17, plus a recorded owner authorization for the run, a disposable loopback-only instance, and a disposable destination the run removes | NOT AUTHORIZED |
-| A2 — handling real application metadata | L3 | A1b complete, plus the encryption decision (item 1) and, if Option A, its mechanism and verification procedure (item 2), plus an owner-approved restricted destination (§5.2) | NOT AUTHORIZED |
+| A1b — controlled validation against a disposable synthetic database | L2 | A1a complete, plus §15 items 5, 17 and 20 (the publication mechanism must be approved before the boundary of §7.5.2 is validated), plus a recorded owner authorization for the run, a disposable loopback-only instance, and a disposable destination the run removes | NOT AUTHORIZED |
+| A2 — handling real application metadata | L3 | A1b complete, so items 5, 17 and 20 stay in force, plus the encryption decision (item 1) and, if Option A, its mechanism and verification procedure (item 2), plus an owner-approved restricted destination (§5.2, §15 item 1), plus the immutability confirmation of item 14 for retained artifacts (Task 05L; Task 05N) | NOT AUTHORIZED |
 | A3 — a backup represented as production-capable | L4 | A2 complete, plus items 7, 8, 9, 10 and 11, plus host evidence for §5.8.8 | NOT AUTHORIZED |
 | A4 — backup operations production-ready | L4 | A3 complete, plus recorded validation evidence and owner acceptance | NOT AUTHORIZED |
 
-Track A does not need items 12–16 or 18. A backup never writes to a database and never reads
-the allowlist, so no stage needs item 3 or item 12. Items 4, 6 and 13 do not apply to it,
-including at level L2, which connects to a disposable database only.
+Track A does not need items 3, 4, 6, 12, 13, 15, 16 or 18. A backup never writes to a database
+and never reads the allowlist, so no stage needs item 3 or item 12. Items 4, 6 and 13 do not
+apply to it, including at level L2, which connects to a disposable database only. Item 20 is a
+prerequisite of stages A1b and A2, and item 14 of stage A2 (Task 05L); before Task 05L no stage
+listed them, while §16 step 3 already required the publication validation of §7.5.2. Items 15 and
+18 are prerequisites of every Track B stage only (Task 05N): the backup path refuses any client
+key and any `sslpassword` before the child starts (§5.8.6, §5.8.10), so that refusal needs no
+owner decision, and no Track A level names either item.
 
 #### Track B — restore CLI (`tools/db_restore.py`)
 
@@ -1338,6 +1394,7 @@ Track A stage unlocks any of them.**
 | Prerequisite | Decision |
 |---|---|
 | Target authorization | §15 item 3 (allowlist mechanism, format and location) |
+| Target source | §15 item 4 (the `ATTENDANCE_RESTORE_TARGET_DATABASE_URL` name, or the target-file choice) |
 | Allowlist administration and integrity | §15 item 12 |
 | Administrative identity separation | §15 item 16 |
 | Credential handling | §15 item 5 |
@@ -1357,6 +1414,33 @@ Track A stage unlocks any of them.**
 level of §5.12.1 unlocks a Track B stage that the table above does not name. No label is applied
 without an explicit owner decision recorded in §15 (item 19). A record for stage A1a covers only
 stage A1a; stage A1b and every Track B stage need their own record.
+
+#### 5.12.3 How a recorded authorization is applied (Task 05L)
+
+The authorization of §5.12.2 is an **owner record**. This section **proposes** that the record is
+a process control outside the tools, and it does not claim that the owner has approved that
+model. The model is pending §15 item 19. Neither tool has an authorization-level input today,
+and no tool technically enforces the ledger authorization (Task 05M).
+
+- Neither tool has an argument, an environment variable, a configuration value or a file that
+  declares a level or a stage. Neither tool reads the acceptance ledger. There is no
+  `--authorization-level` and no equivalent, and none may be added without a new owner decision
+  (§15 item 19).
+- The operator starts a run only when a record covers the stage and the level the run operates
+  at. That obligation is the control, and the tool cannot verify that it was met.
+- If a run starts without a covering record, the technical boundaries of its level still hold —
+  at L1, the boundaries of §5.12.2 — but the run is not authorized and its output is not
+  authorization evidence.
+- Exit 2 covers only refusals the tool can establish technically (§11). "Not permitted by the
+  recorded authorization level" is not one of them, so Task 05L removes that clause from §11 and
+  corrects the matching test row in §12.
+- A tool-enforced, owner-controlled level input is **not designed**. Whether to add one, and how
+  it would be protected from an operator granting the level to itself, is part of §15 item 19 and
+  stays an owner decision.
+- So §15 item 19 has two possible answers, and this section selects neither: the proposed
+  process control, or a tool-enforced, owner-controlled input that does not exist yet. Until the
+  owner records one of them, nothing in this document is an enforcement rule, and a run is
+  authorized only by the owner's record and not by the tool.
 
 ---
 
@@ -1394,6 +1478,7 @@ stage A1a; stage A1b and every Track B stage need their own record.
 | Synthetic-data authorization boundary | Four levels: L1 synthetic-only development, L2 controlled validation on a disposable synthetic database, L3 real metadata backup, L4 production-capable operation; L1 and L2 need no encryption decision and neither authorizes real data; L1 needs the §15 item 19 owner authorization and no other item | §5.2, §5.12.1 (new in Task 05G), §5.12.2 (new in Task 05H, authorization rule clarified in Task 05I) | **REQUIRES OWNER APPROVAL — no level authorized; the L1 authorization is not recorded** |
 | Manifest lifecycle | A manifest is staged, published or abandoned; it is evidence of a completed backup only after publication with its artifact, and no field acts as a completion marker | §7.5.1 (new in Task 05H) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
 | Backup publication boundary | One directory-level rename of a verified staging directory on the same volume; the destination must not exist; atomic visibility is a design requirement, while durability, cleanup success and recovery from an ambiguous outcome are not claimed | §7.5.2 (new in Task 05H) | **REQUIRES OWNER APPROVAL — platform rename behaviour `NOT VERIFIED`** |
+| Backup destination approval (Task 05L) | Levels L3 and L4 require an owner-approved restricted destination; the approval is recorded as part of §15 item 1 and is not a separate register item | §5.2, §5.12.1, §15 item 1 | **REQUIRES OWNER DECISION — attached to item 1** |
 
 No decision is marked APPROVED. All are proposals.
 
@@ -1425,7 +1510,7 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
   the project root or `DATA_DIR`, or escapes via `..`/symlink (§9). The destination is the
   directory that publication creates (§7.5.2), so it must not exist at the start: an existing
   path is refused (exit 2) whatever it holds — an empty directory, a completed backup, a
-  manifest, a staging directory from an earlier run (§5.11.3, §5.11.6). The tool creates nothing
+  manifest, a staging directory from an earlier run (§5.11 items 3 and 6). The tool creates nothing
   at the destination path before publication, and its parent directory must already exist.
 - **Database target validation:** parse the DSN with `src.db.parse_dsn`; record dbname/host/port
   only. Refuse if the DSN is missing, malformed, or ambiguous (exit 2).
@@ -1472,7 +1557,7 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
   verification (§7.5.2). Publication fails rather than overwrites when the destination exists,
   and it is not attempted when the staging directory and the destination are on different
   volumes. On interruption only this run's files are removed, no partial artifact is reported as
-  complete, and a staged manifest is never presented as a backup (§5.11.5–§5.11.7, §7.5.3).
+  complete, and a staged manifest is never presented as a backup (§5.11 items 5–7, §7.5.3).
 - **Artifact integrity checks:** after `pg_dump` exits 0, validate the archive **before** any
   encryption step (`pg_restore --list` for custom format, or the file checks for the chosen
   format). Under Option A the plaintext validation, the encryption, the verification, the hash
@@ -1490,7 +1575,7 @@ immutable (§5.11). To keep several backups, use a new directory for each one.
 - **Failure and interruption behaviour:** on any failure, no artifact is reported as complete;
   only the files this run created are removed; no manifest is published, and a staged manifest
   stays inside this run's staging directory (§7.5.1, §7.5.3); a staging directory from a previous
-  run is left untouched and reported (§5.11.6); the temporary password file is removed, and a
+  run is left untouched and reported (§5.11 item 6); the temporary password file is removed, and a
   removal failure is reported by path without its contents. A cleanup failure is reported with
   exit 9 and is never described as a success.
 
@@ -1521,7 +1606,7 @@ Rules:
 - **Fail closed.** Under Option A, if the manifest cannot state that encryption was applied and
   verified to this artifact, the backup is not reported as complete (exit 5 for a mechanism
   failure, exit 6 for a verification, manifest or integrity failure) and the manifest is not
-  written (§5.11.7, §7.4).
+  written (§5.11 item 7, §7.4).
 - **The hash describes the retained artifact.** Every SHA-256 and byte size in the manifest
   describes the artifact that is promoted and kept, not a plaintext or intermediate file
   (§7.4).
@@ -1562,7 +1647,7 @@ Answers to the review questions:
   reported as a failure rather than an unverified backup. There is no unencrypted fallback.
 - **Can an incomplete or unverified artifact be promoted or reported as a completed backup?**
   No. Only step 7 publishes, and it runs only after steps 2–6 succeeded. A staging directory
-  from an interrupted run is refused and reported, never adopted (§5.11.6).
+  from an interrupted run is refused and reported, never adopted (§5.11 item 6).
 - **Is the manifest written at step 6 a completed backup?** No. It is a staged manifest. It
   becomes evidence only when step 7 publishes it together with the artifact it lists, and a
   failure at step 6, 7 or 8 leaves no published manifest (§7.5.1, §7.5.3).
@@ -1613,7 +1698,7 @@ every policy; §7.4 fixes the order under Option A.
 
 A backup is published by one directory-level operation: the staging directory that holds both the
 final artifact and the staged manifest is renamed to the destination path. The destination is
-therefore one directory per backup (§5.11.4), and the rename is the only step that makes the
+therefore one directory per backup (§5.11 item 4), and the rename is the only step that makes the
 backup visible.
 
 Preconditions, all checked before the rename:
@@ -1706,7 +1791,7 @@ Rules that hold at every stage:
 - A backup whose publication outcome was ambiguous is not distinguishable by content alone.
   Restore therefore relies on the hash comparison: a truncated, missing or extra artifact is
   exit 6, and a manifest that lists nothing is exit 6.
-- A staging directory (the `.incomplete-` naming of §5.11.5) is refused (exit 2) and reported by
+- A staging directory (the `.incomplete-` naming of §5.11 item 5) is refused (exit 2) and reported by
   path. The restore tool never adopts, renames, repairs, completes or deletes staging data, and it
   never reconstructs a manifest.
 - No restore behaviour, isolation policy or authorization is changed by this subsection. Restore
@@ -1731,7 +1816,7 @@ replacing an artifact (§5.11, §7.5.2).
 | `--target-file PATH` | Conditional | File containing the target conninfo; required when `ATTENDANCE_RESTORE_TARGET_DATABASE_URL` is unset |
 | `--allowlist PATH` | Yes | Owner-maintained disposable-target allowlist (§5.9) |
 | `--confirm-target IDENTITY` | Yes (unless `--dry-run`/`--verify-only`) | Must equal the printed `dbname@host:port` exactly |
-| `--verify-only` | No | Validate artifacts, manifest and target gates without restoring |
+| `--verify-only` | No | Validate the backup artifacts, the manifest and the target gates that need no connection, without restoring and without opening a connection (§8.2) |
 | `--dry-run` | No | Validate configuration, target safety and compatibility without restoring |
 | `--json` | No | Emit machine-readable summary |
 
@@ -1762,6 +1847,12 @@ or approves an allowlist entry.
 - **Explicit target identification:** the target comes from
   `ATTENDANCE_RESTORE_TARGET_DATABASE_URL` or `--target-file`; there is no default and no
   localhost fallback. If both are set and disagree, the restore is refused (exit 2).
+- **`--verify-only` gate set (Task 05L):** `--verify-only` opens no connection and starts no
+  subprocess. Gates 1–4 of §5.9 (positive identification, distinctness, allowlist membership,
+  local-host scope) and gate 6 (operator confirmation, as a printed identity) run. Gate 5
+  (empty-target verification) and gate 7 (exclusive-access precondition) need a connection, so
+  they are reported as **not run**, and the output never implies that the target is empty,
+  exclusive or safe. `--dry-run` treats the target gates the same way and performs no restore.
 - **Target authorization:** apply every gate in §5.9 in order — positive identification,
   distinctness from all configured DSNs, allowlist membership, local-host scope, empty-target
   verification, operator confirmation, exclusive-access precondition. Any failure is exit 2,
@@ -1928,6 +2019,12 @@ Minimum post-restore checks:
 
 All future tests use synthetic data only.
 
+**Recoverability needs Track B (Task 05L).** Validation levels 4 and 5 need a restore, and every
+restore stage is Track B (§5.12). A Track A backup can therefore be complete and integrity-checked
+at validation levels 1–3 and still not be proven restorable. A claim of a verified recoverable backup needs a
+Track B capability, so the owner must decide whether to authorize a restore stage before that claim
+is made (§18).
+
 ---
 
 ## 11. Exit-code contract
@@ -1938,7 +2035,7 @@ Stable across both tools:
 |---|---|
 | 0 | Success |
 | 1 | Unexpected internal error |
-| 2 | Invalid arguments / configuration refusal (missing DSN, unsafe or unapproved target, ambiguous identity, ambiguous credential mode, unsupported or any present SSL client-key material, restore isolation not established, target not on allowlist, allowlist integrity or ownership failure, allowlist changed during the run, a backup or restore that the recorded authorization level does not permit (§5.12.1), confirmation mismatch, missing executable, unverifiable permission control, an existing backup destination path, staging on a different volume or filesystem, an unaccounted entry in the staging directory (§7.5.2)) |
+| 2 | Invalid arguments / configuration refusal (missing DSN, unsafe or unapproved target, ambiguous identity, ambiguous credential mode, unsupported or any present SSL client-key material, restore isolation not established, target not on allowlist, allowlist integrity or ownership failure, allowlist changed during the run, confirmation mismatch, missing executable, unverifiable permission control, an existing backup destination path, staging on a different volume or filesystem, an unaccounted entry in the staging directory (§7.5.2)) |
 | 3 | Contention (advisory lock held, or another backend connected to the restore target) |
 | 4 | Database unavailable / connection or authentication failure |
 | 5 | Backup or restore operation failure (includes an encryption mechanism failure under Option A, §7.4) |
@@ -1949,6 +2046,10 @@ Stable across both tools:
 
 Each code has one consistent meaning across both tools. Security refusals use exit 2, never a
 success or warning code.
+
+Exit 2 lists only refusals the tool can establish technically. The owner authorization of §15
+item 19 is proposed as a process control outside the tools (§5.12.3), pending that item, and is
+not an exit-code condition (Task 05L; Task 05M).
 
 ---
 
@@ -1964,9 +2065,9 @@ success or warning code.
 - Missing PostgreSQL client executable → exit 2.
 - Invalid backup destination → exit 2.
 - Non-empty destination → exit 2; the existing content is unchanged (§5.11).
-- Existing final artifact name → exit 2; the earlier artifact is not replaced (§5.11.5).
+- Existing final artifact name → exit 2; the earlier artifact is not replaced (§5.11 item 5).
 - Staging directory from an earlier interrupted run → exit 2; it is reported and untouched
-  (§5.11.6).
+  (§5.11 item 6).
 - Collision with a file the tool would create → exit 2, never a silent overwrite.
 - Interrupted backup → no complete artifact reported; exit 9.
 - Incomplete artifact handling → exit 6.
@@ -2051,10 +2152,12 @@ success or warning code.
   published.
 - *(05H)* An error reported by the rename while the destination now exists → exit 9, both paths
   reported, no retry, no deletion, and no completion claim.
-- *(05H; 05I)* Level L1 offline test with no §15 item 19 authorization recorded → no connection,
-  no subprocess, no password file for a real credential and no artifact; a passing test is not
-  evidence that the credential mechanism is approved, and the run is refused as not authorized
-  (§5.12.2).
+- *(05H; 05I; corrected in 05L)* Level L1 offline test with no §15 item 19 authorization
+  recorded → the run must not be started, because the authorization is, in the proposed model, a
+  process control that the tool cannot read (§5.12.3). If such a run is started anyway, the L1 boundaries of §5.12.2 still
+  hold: no connection, no subprocess, no password file for a real credential and no artifact, and
+  the tool makes no authorization claim. A passing test is not evidence that the credential
+  mechanism is approved.
 
 ### Restore
 
@@ -2164,13 +2267,23 @@ be).
 
 - The runbook must also record the administrative identity for the allowlist, the credential
   mode a normal run uses, the client-key refusal policy (§5.8.10), and the fact that Windows
-  restore is refused until ACL verification is implemented (§5.8.7, §5.9.1, §15 items 12 and
-  18). It must also record that no SSL client key is accepted, that no restore on a real target
-  is authorized until isolation is approved and validated (§5.10.2), and which Track A and
-  Track B stages are authorized (§5.12).
+  restore is refused until ACL verification is implemented (§5.8.3, §5.9.1, §5.9.2 check 9, §15
+  items 12 and 18). It must also record that no SSL client key is accepted, that no restore on a
+  real target is authorized until isolation is approved and validated (§5.10.2), and which Track A
+  and Track B stages are authorized (§5.12).
 
 No documentation is modified by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F,
-Task 05G or Task 05H except this document.
+Task 05G, Task 05H, Task 05I, Task 05J, Task 05L, Task 05M or Task 05N except this document and
+the Task 05L report.
+
+**Historical reports (Task 05L).**
+`docs/P8_6_TASK_06_POSTGRESQL_BACKUP_IMPLEMENTATION_READINESS_REPORT.md` (dated 2026-12-09) is a
+committed historical snapshot. It names HEAD `46b2919`, blob `c440cca4` and 2,623 lines, it
+describes the Task 05H revision as uncommitted, and it states that level L1 "needs no §15 item".
+Every one of those statements is now stale: the Task 05I revision is committed, and L1 needs the
+§15 item 19 authorization and no other item (§5.12.2). The report is not rewritten, because its
+conclusions belong to the state it records. A reader must take §5.12.2 and §15 item 19 as current
+and the report as a record of 2026-12-09.
 
 ---
 
@@ -2191,7 +2304,10 @@ Task 05G or Task 05H except this document.
   Level L3 and the encryption decision are the only real-data authority (§5.12.1).
 - **Windows permission control is unverified:** no evidence in this repository shows that a
   restrictive Windows ACL can be applied and verified. The tool must refuse rather than assume
-  it.
+  it. The refusal blocks the restore path **and** the backup path (Task 05L): on the validated
+  Windows host every backup whose DSN carries a database password is refused at level L2 and
+  above (§5.8.3), so Track A cannot reach L2, L3 or L4 there until an ACL mechanism is
+  implemented and tested, or until §15 item 5 approves another credential mechanism.
 - **Target authorization is new:** the allowlist mechanism does not exist today; it is a
   proposal, and the safety it provides is only as good as the owner's maintenance of the file.
 - **Allowlist integrity is not fully enforceable today:** the tool can reject a missing,
@@ -2272,12 +2388,22 @@ Task 05G or Task 05H except this document.
 
 All items in §6 remain unresolved. No item is approved, and silence is not approval.
 Implementation follows the two independent tracks in §5.12 and the four levels in §5.12.1:
-backup work at level L1 needs only item 19 in this list (§5.12.2); level L2 needs items 5 and 17, plus
-a recorded owner authorization for the validation run, and no encryption decision; level L3 needs
-item 1, plus item 2 under Option A; level L4 adds items 7–11. Restore work needs every item that
-track lists. In particular:
+backup work at level L1 needs only item 19 in this list (§5.12.2); level L2 needs items 5, 17 and
+20, plus a recorded owner authorization for the validation run, and no encryption decision; level
+L3 needs every L2 item as well, plus item 1, item 2 under Option A, item 20 and item 14; level L4
+needs every L3 item as well and adds items 7–11. Stage A1b needs item 20, and stage A2 needs
+items 20 and 14 (Task 05L; clarified by Task 05M and Task 05N). Item 14 applies to stage A2
+(level L3 and above) only, because it confirms the retention-time immutability policy and level
+L2 retains no completed artifact; it does not exempt an L2 artifact from the immutability rule of
+§5.11, which holds at every level (Task 05N). Items 15 and 18 are prerequisites of every Track B
+stage only, and the Track A table names neither (§5.12). Restore work needs every item that track
+lists. In particular:
 
-1. **Encryption:** Option A (mandatory) or Option B (deferred with written acceptance)?
+1. **Encryption:** Option A (mandatory) or Option B (deferred with written acceptance)? This item
+   also approves the restricted destination that levels L3 and L4 require (§5.12.1): its path, its
+   protection requirement and its interaction with retention. Task 05L attaches that approval here
+   instead of renumbering the register; under Option B the written acceptance is recorded in
+   `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md` (§5.2).
 2. **Encryption mechanism, dependency and verification procedure** (only if Option A),
    including key storage, access, recovery, rotation, separation from artifacts, the verification
    procedure that step 4 of §7.4 uses, and the manifest field set that records it (§7.3).
@@ -2304,7 +2430,9 @@ track lists. In particular:
     exclusivity guarantee is available today.
 14. **Backup overwrite in a future phase** (Task 05B): confirm that completed artifacts stay
     immutable. If the owner ever wants an overwrite or retention-pruning capability, it is a
-    separate, explicitly authorized change.
+    separate, explicitly authorized change. This is a prerequisite of stage A2 only (level L3
+    and above), where a completed artifact is retained; level L2 publishes into a disposable
+    destination that the run removes (Task 05M, §5.12.1).
 15. **SSL private-key password** (Task 05C): approve the refusal of every configuration that
     needs `sslpassword`, or approve a mechanism for it (for example a Windows credential-store
     entry) together with its key handling, or confirm that no deployment uses an encrypted
@@ -2312,7 +2440,10 @@ track lists. In particular:
 16. **Allowlist administrative identity** (Task 05C): name the administrative account that may
     edit the allowlist, the runtime account that runs the tools, and how the separation is
     enforced on the actual platform. Windows enforcement needs an ACL mechanism that this
-    repository does not have yet (§5.9.1).
+    repository does not have yet (§5.9.1). The two values that §5.9.2 check 3 and check 9 compare
+    against — the administrative identity recorded for the deployment and the protected allowlist
+    directory — are inputs this item must name (Task 05L, §5.9.1); the tool defines no default for
+    either.
 17. **Child-environment allowlist** (Task 05C): approve the exact variable set in §5.8.8 after
     it is proven sufficient on the validated host, or name the additions the owner accepts.
 18. **SSL client keys** (Task 05D; strengthened in Task 05E): approve the initial version's
@@ -2331,16 +2462,25 @@ track lists. In particular:
     - Track B — `B1 / L1`: **not recorded**; `B2 / L2`: **not recorded**; `B3 / L3–L4`: **not
       recorded**.
 
-    No entry carries an approving name, date or label, because the owner has supplied none. Stage
+    No entry carries an approving name, date or label, because the owner has supplied none. The
+    owner may also record explicitly that **no stage and no level is authorized**; that is a
+    complete answer to this item and not an omission (Task 05M). No authorization may be inferred
+    from Task 05J acceptance, from acceptance of this design, from a previous revision of this
+    document, or from an entry that names no stage and no level. Stage
     A1a needs this entry and no other item in this list (§5.12.2). Track A work does not authorize
     Track B, level L1 or L2 does not authorize a real-data backup, and a record for one stage or
     level never covers another.
+
+    This item must also state whether authorization enforcement is a **process control outside the
+    tools**, as §5.12.3 proposes, or whether a tool-enforced, owner-controlled level input is
+    required (Task 05L). No such input is designed, and an input the operator can declare for
+    itself is not permitted.
 20. **Backup publication mechanism** (Task 05H): approve one directory-level rename as the only
     publication step together with its preconditions of §7.5.2, and approve the validation that
     must show the platform behaviour: that the rename is atomic on the supported filesystem,
     that it refuses an existing destination, and that it reports an ambiguous outcome. Also
     confirm whether a post-publication verification step is required, and confirm that the
-    destination must not exist rather than be empty at the start (§5.11.3). Windows and POSIX
+    destination must not exist rather than be empty at the start (§5.11 item 3). Windows and POSIX
     rename behaviour is `NOT VERIFIED` today; if the validation fails, no publication mechanism
     is selected.
 
@@ -2354,8 +2494,9 @@ does not unlock a Track B step.
 **Track A — backup CLI**
 
 1. Owner records the Track A stage and level that are authorized (§5.12.1). Level L1 needs item
-   19 only, recorded for stage A1a (§5.12.2); level L2 needs items 5 and 17; level L3 needs item 1
-   as well, and item 2 (mechanism and verification procedure) when Option A is chosen. No step
+   19 only, recorded for stage A1a (§5.12.2); level L2 needs items 5, 17 and 20; level L3 needs
+   every L2 item as well, plus item 1 and item 2 (mechanism and verification procedure) when
+   Option A is chosen; level L4 adds items 7–11. No step
    below may start until the authorization for the stage it belongs to is recorded.
 2. Implement `tools/db_backup.py` per §7 and §5.8, with all client-key material refused per
    §5.8.10, the ordered Option A sequence of §7.4, and the manifest encryption record of §7.3
@@ -2367,11 +2508,12 @@ does not unlock a Track B step.
    same-volume check, the destination-exists refusal and the ambiguous-outcome report (§15
    item 20).
 4. Owner resolves items 7, 8, 9, 10 and 11 before any backup is represented as
-   production-capable.
+   production-capable. Item 14 (immutability confirmation) is a prerequisite of stage A2, and
+   item 20 of stages A1b and A2 (Task 05L, §5.12).
 
 **Track B — restore CLI (independent of Track A)**
 
-5. Owner records the Track B stage that is authorized and resolves §15 items 3, 5, 6, 12, 13,
+5. Owner records the Track B stage that is authorized and resolves §15 items 3, 4, 5, 6, 12, 13,
    15, 16, 17 and 18.
 6. Implement `tools/db_restore.py` per §8 with every gate in §5.9.
 7. Add offline unit tests and opt-in integration tests per §12, including the credential,
@@ -2392,12 +2534,12 @@ does not unlock a Track B step.
     key path resolution, refusal of `sslkey`, `sslcert` and `sslpassword`, and the no-console
     failure behaviour.
 
-No step is executed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F, Task 05G or
-Task 05H.
+No step is executed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F, Task 05G,
+Task 05H, Task 05I or Task 05L.
 
 ---
 
-## 17. Correction history (Task 05A to Task 05I)
+## 17. Correction history (Task 05A to Task 05N)
 
 Task 05A is a documentation-only correction. It changes no code, no test, no ledger, and no
 other document.
@@ -2562,22 +2704,86 @@ prohibition, version policy, dump scope, role/grant policy, empty-target-only re
 completed artifacts, the manifest and publication requirements, the Windows and POSIX `NOT
 VERIFIED` statements, and the R-07 status. No owner authorization is created or inferred.
 
+### Correction history (Task 05L)
+
+Task 05L is documentation-only. It applies the findings of the Task 05K final requirements and
+design review, and it records no owner decision. It keeps every Task 05A to Task 05I correction
+and changes no code, test, ledger or other document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **H-1 — How a recorded authorization is applied** | §1, new §5.12.3, §11, §12, §15 item 19, §18 | §11 exit 2 and one §12 test row required a refusal for a level the tool has no way to read. Task 05L stated the authorization as a process control outside the tools; Task 05M marks that as a proposal pending item 19. No tool input exists, none is claimed, and whether to add one stays an owner decision |
+| **H-2 — Publication and immutability prerequisites** | §5.12 Track A table, §5.12.2, §13 (no change), §15 preamble, §16 steps 1 and 4, §18 | §16 step 3 required the publication validation of §7.5.2 at L2 while no stage listed item 20, and item 14 was scheduled nowhere. Item 20 is now an A1b and A2 prerequisite and item 14 an A2 prerequisite |
+| **H-3 — Target source prerequisite** | §5.12 Track B table, §16 step 5 | §8.1 and §5.8.9 depend on the target source name while the Track B prerequisite list omitted item 4 |
+| **H-4 — Windows ACL blocks backup too** | §5.8.3, §14, §18 | The document stated the restore consequence only, although the same refusal blocks every password-authenticated backup on the validated host |
+| **M-1 — Allowlist comparison inputs** | §5.9.1, §5.9.2 check 9, §15 item 16 | Checks 3 and 9 compare against an expected owner and a protected directory that were never named; both are now named inputs of item 16 |
+| **M-2 — Published artifact beside exit 9** | §5.8.3 | An artifact can be published and the run still exit 9; its status, the acceptance path and the quarantine rule are now stated |
+| **M-3 — Recoverability needs Track B** | §10, §18 | Levels 4–5 need a restore, and no Track A stage can produce that evidence |
+| **M-4 — L2 publish-then-remove** | §5.12.1 | The L2 destination said "not published" while §16 step 3 required a publication validation; L2 now names a disposable destination the tool publishes into and the run removes |
+| **M-5 — Option B written acceptance record** | §5.2, §15 item 1, §7.3 (reference only) | The acceptance had no record form; the acceptance ledger entry is now named as the record |
+| **M-6 — `--verify-only` gate set** | §8.1, §8.2 | The mode validated "target gates" without saying whether it connects; the gates that run and the gates that are deferred are now listed |
+| **M-7 — Destination approval in the register** | §5.12 Track A table, §6, §15 item 1 | Levels L3 and L4 require an approved destination that no register item asked for; the approval is now attached to item 1 without renumbering |
+| **L-1 — Stale Task 06 report** | §13 | The committed Task 06 report states the corrected L1 rule and an older repository state; the report is not rewritten and its status is recorded |
+| **L-2 — Cross-references** | §7.2, §7.5.2, §7.5.4, §12, §13, §15 item 20 | `§5.11.3`–`§5.11.7` name list items, not subsections, and §13 cited §5.8.7 for an ACL rule that §5.8.3 and §5.9.2 check 9 contain. The §7.5.3 "stages 1–7" citation in §12 is accurate and was left unchanged |
+| **L-3 — Exit code for a foreign backend** | §5.10.1 | One bullet under "Any one is exit 2" named a condition that §5.9 gate 7 and §5.10.2 give as exit 3 |
+
+Unchanged by Task 05L: the two encryption options (neither selected), every §15 item status, the
+`NOT AUTHORIZED` labels of every stage and level, the seven restore gates, the six publication
+preconditions, the nine failure stages, the exit-code numbering apart from the removed clause, the
+Windows and POSIX `NOT VERIFIED` statements, and the R-07 status.
+
+### Correction history (Task 05M)
+
+Task 05M is documentation-only. It corrects four consistency defects that Task 05L left, and it
+records no owner decision. It changes no code, test, ledger or other document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **H-1 — process control marked as a proposal** | §1, §5.12.3, §18, Final verification | §5.12.3 stated process control as settled while §15 item 19 asks the owner to choose between process control and a tool input. It is now a proposed model, pending item 19, and the document says that no tool input exists and no tool enforces the ledger authorization |
+| **Item 14 stated once and consistently** | §5.12.2, §15 preamble, §15 item 14 | Two sentences read as if stages A1b and A2 both needed item 14, while the Track A table, §16 step 4 and §18 give item 14 to A2 only. Item 14 is a prerequisite of A2 (L3 and above) only, because L2 retains no completed artifact |
+| **Authorization sequence** | §15 item 19 | The item now states that the owner may record explicitly that no stage and no level is authorized, and that no authorization is inferred from Task 05J acceptance, design acceptance, a previous revision or an incomplete entry |
+| **Report consistency** | Task 05L report (§1, §3, §6, §7, §8), not this document | The Task 05L report counted owner decisions as findings; the correction is in that report |
+
+Unchanged by Task 05M: the two encryption options (neither selected), every §15 item status, the
+`NOT AUTHORIZED` labels of every stage and level, the seven restore gates, the six publication
+preconditions, the nine failure stages, the exit-code numbering, the Windows and POSIX `NOT
+VERIFIED` statements, and the R-07 status.
+
+### Correction history (Task 05N)
+
+Task 05N is documentation-only. It reconciles the prerequisite scope labels that Task 05M left
+inconsistent, and it records no owner decision. It changes no code, test, ledger or other
+document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **A — L2 and L3 prerequisite sequences** | §5.12 Track A (A2 row, "does not need" paragraph), §5.12.2, §15 preamble, §16 step 1, §18, Task 05L report §6 and §8 | The report counted L3 as item 1, item 2 and item 20 without the L2 items that stage A2 inherits, and it listed items 10 and 11 as L3 items although the Track A table gives them to A3 (L4). Both lists now state the complete set for each level |
+| **B — items 15 and 18** | §5.12 Track A, §15 preamble, §18, Task 05L report §6 | The report said both block "L2 and above", while the Track A table says Track A needs neither item. The backup path refuses client-key material before the child starts, so no owner decision gates it. Both items are now Track B prerequisites only |
+| **C — item 14 scope** | §5.11 (new rule 9), §5.12 Track A (A2 row), §15 preamble, §18, Task 05L report §6 | Item 14 confirms the immutability policy for artifacts that are retained. The new §5.11 rule 9 states that rule 1 still covers an L2 artifact while it is published, so item 14 is not an exemption for a run that keeps nothing |
+
+Unchanged by Task 05N: the two encryption options (neither selected), every §15 item status and
+owner-decision text, the `NOT AUTHORIZED` labels of every stage and level, the seven restore gates,
+the six publication preconditions, the nine failure stages, the exit-code numbering, the Windows
+and POSIX `NOT VERIFIED` statements, and the R-07 status.
+
 ---
 
 ## 18. Recommendation
 
 **NEEDS OWNER DECISIONS. NO IMPLEMENTATION TRACK IS AUTHORIZED.**
 
-The design is internally consistent after Task 05I, and the remaining gaps are owner decisions
-and evidence gaps, not contradictions. The two tracks in §5.12 and the four levels in §5.12.1
+The design is internally consistent after Task 05I and the Task 05L and Task 05M corrections, and
+the remaining gaps are owner decisions and evidence gaps, not contradictions. The two tracks in §5.12 and the four levels in §5.12.1
 replace the earlier single "implementation must not begin" rule:
 
 - **Track A (backup):** NOT AUTHORIZED at every stage. Level L1 (synthetic-only development)
   needs the explicit owner authorization recorded under §15 item 19 and no other item, and no
   encryption decision (§5.12.2). Level L2 (controlled validation on a disposable synthetic
-  database) needs items 5 and 17 and its own recorded owner authorization. Level L3 needs item 1,
-  plus item 2 under Option A. Levels L3 and L4 need items 7–11. No stage is production-ready until
-  validation evidence and owner acceptance exist.
+  database) needs items 5, 17 and 20 and its own recorded owner authorization. Level L3 needs every
+  L2 prerequisite as well, plus item 1 with its destination approval, item 2 under Option A,
+  item 20 and item 14. Level L4 keeps all of L3 and adds items 7–11 through stage A3. Items 15 and
+  18 are Track B prerequisites only, and a listed prerequisite is not a decision (§5.12). No stage
+  is production-ready until validation evidence and owner acceptance exist.
 - **Track B (restore):** NOT AUTHORIZED. Every prerequisite in §5.12 applies. Real-target
   restore is PRODUCTION USE NOT AUTHORIZED until the isolation approach (item 13) is approved
   and validated by controlled testing. Windows restore stays prohibited while ACL and handle
@@ -2621,9 +2827,39 @@ create a retained artifact or use real application data. That record is not pres
 stays `NOT AUTHORIZED`. An A1a/L1 authorization unlocks nothing else: not A1b, not L2, L3 or L4,
 and not any Track B stage. Task 05I creates no approval and closes nothing.
 
+Task 05L applies the findings of the Task 05K review to this document and records no owner
+decision (§6, §15). The owner authorization is proposed as a process control outside the tools,
+pending §15 item 19, and exit 2 no longer claims to refuse a level (§5.12.3, §11). The publication mechanism (item 20)
+is a prerequisite of stages A1b and A2, the immutability confirmation (item 14) of stage A2, and
+the target source (item 4) of every Track B stage (§5.12, §16). The Windows ACL refusal is stated
+for backup as well as restore, so Track A cannot reach L2 on the validated Windows host until the
+mechanism exists (§5.8.3, §14). A published backup that sits beside exit 9 is defined (§5.8.3),
+recoverability is stated to need Track B (§10), level L2 publishes only into a disposable
+destination the run removes (§5.12.1), the Option B written acceptance names its record (§5.2),
+`--verify-only` names its gate set (§8.2), the destination approval is attached to item 1 (§15),
+and three cross-reference defects and one exit-code bullet are corrected (§5.10.1, §13). No
+decision is recorded, no stage, level or track is authorized, R-07 stays OPEN and Task 06 stays
+NOT AUTHORIZED.
+
+Task 05N reconciles the prerequisite lists and records no decision. Level L3 is now stated as
+inheriting every L2 prerequisite, because stage A2 requires A1b complete (§5.12.2, §15 preamble,
+§16 step 1). Items 10 and 11 are stated as level L4 prerequisites, which the Track A stage table
+already said, so no section now reads as if level L3 needed them. Items 15 and 18 are named as
+Track B prerequisites only. Item 14 is stated as the retention-time immutability confirmation,
+while §5.11 rule 1 stays in force for an L2 artifact while it is published (§5.11). The same
+scope labels are corrected in the Task 05L report (§6, §7, §8). No §15 item status changed, no
+stage or level is authorized, R-07 stays OPEN and Task 06 stays NOT AUTHORIZED.
+
+Task 05M corrects four consistency defects of Task 05L and records no decision either. The
+process-control model is a proposal pending §15 item 19 and is not an enforcement rule (§5.12.3).
+Item 14 is a prerequisite of stages A2 only, at level L3 and above (§5.12, §15 item 14). §15
+item 19 now lets the owner record that no stage and no level is authorized, and it lets no
+acceptance or incomplete entry stand as an authorization. The Task 05L report is corrected where
+it counted owner decisions as review findings (§5.12.3, §15 item 19).
+
 R-07 remains OPEN. No implementation, test, database operation, or documentation change outside
-this file was performed by Task 05A, Task 05B, Task 05C, Task 05D, Task 05E, Task 05F, Task 05G,
-Task 05H or Task 05I.
+this file and the Task 05L report was performed by Task 05A, Task 05B, Task 05C, Task 05D,
+Task 05E, Task 05F, Task 05G, Task 05H, Task 05I, Task 05L or Task 05M.
 
 ---
 
@@ -2667,10 +2903,29 @@ Task 05H or Task 05I.
   Track B is unchanged.
 - No statement says that L1 is authorized automatically or that L1 needs no owner authorization;
   every "no §15 item" statement now names the item 19 authorization as the one requirement.
+- No exit-code or test row claims that the tool enforces an authorization level; §5.12.3
+  proposes the authorization as a process control outside the tools, pending §15 item 19, and
+  exit 2 lists only technical refusals.
+- Every §15 item that a stage prerequisite table names appears in §5.12, §15 and §16: items 4, 14
+  and 20 are no longer missing from any of them. Item 14 is named only for stage A2 (level L3 and
+  above), and level L2 retains no completed artifact.
+- §15 item 19 states that the owner may record that no stage and no level is authorized, and that
+  no authorization is inferred from Task 05J acceptance, design acceptance, a previous revision
+  or an incomplete entry.
+- Level L2 is items 5, 17 and 20 in every section that states it (§5.12, §5.12.2, §15 preamble,
+  §16 step 1, §18), and no section adds item 15 or item 18 to a Track A level (Task 05N).
+- Level L3 is stated as every L2 prerequisite plus items 1, 2 (Option A), 14 and 20, and items 7–11
+  are stated as level L4 only (Task 05N).
+- Item 14 confirms the retention-time immutability policy; §5.11 rule 1 still covers an L2
+  artifact while it is published, so item 14 is not an exemption (§5.11 rule 9, Task 05N).
+- The Windows ACL refusal is stated for the backup path as well as the restore path (§5.8.3, §14,
+  §18), and level L2 says that its destination is published and then removed by the run.
+- `§5.11.N` is cited as a list item everywhere outside the historical records of §1 and §17, and a
+  foreign backend is exit 3 in §5.9, §5.10.1 and §5.10.2.
 - §15 item 19 lists each Track A and Track B stage separately, all `not recorded`, with no name,
   date or approving label.
 - Current-revision statements name Task 05I; the Task 05A to Task 05H correction-history entries
-  are unchanged.
+  are unchanged, and Task 05N changes only the prerequisite scope labels and the item 14 wording.
 - No real-target restore safety claim appears anywhere; isolation is an open limitation until it
   is approved and validated (§5.10.2).
 - `--no-password` is not described as suppressing an OpenSSL client-key passphrase request.

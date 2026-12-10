@@ -876,6 +876,53 @@ for current status only; every historical entry above is unchanged)
   decision and changes only this ledger; no implementation or documentation file other
   than this ledger was modified alongside it.
 
+## P8.6 Task 05J — owner acceptance (2026-12-10)
+
+- **P8.6 Task 05J — ACCEPTED**, by explicit owner decision of the project owner, on
+  **2026-12-10**, documentation-only correction.
+- Acceptance scope is limited to two historical-reference corrections in the P8.6 Task 05
+  design document: §13 Documentation plan and §16 Implementation task breakdown. Each
+  closing statement now lists Task 05I in its list of documentation-only correction tasks.
+- Accepted evidence: the Task 05J handoff and the reviewed two-hunk diff of
+  `docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md` (3 insertions,
+  3 deletions, no other hunk). The independent review found both corrections appropriate
+  and consistent with Task 05I. That review was based on the supplied handoff and exact
+  diff; it did not independently reproduce the local filesystem hashes or the Git
+  working-tree state.
+- Reported Task 05J handoff metadata for the corrected document, recorded here as reported
+  handoff metadata and **not** as independently re-measured values:
+  - 2,701 lines.
+  - 209,376 bytes.
+  - SHA-256
+    `0f8083e623029ae98d01e7dde389ad60f27e1d783bbe3fce440ceeaf5319bee2`.
+  - Git blob `f33d066bfac1c6a325b8f8871ad7ff54f73eefcf`.
+- No application source, test, configuration, database, migration or other documentation
+  file was part of this acceptance. Only `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md` was
+  changed by the recording task.
+- Limitations preserved (none repaired, closed or downgraded by this entry):
+  - This acceptance does **not** accept the complete P8.6 Task 05 design.
+  - **R-07 remains OPEN.**
+  - **No Track A stage is authorized**, including **A1a/L1**; the §15 item 19 owner
+    authorization is still not recorded.
+  - **No Track B stage is authorized.**
+  - **Task 06 implementation remains NOT AUTHORIZED.**
+  - No encryption option (A or B) is selected or approved; no retention, backup, restore
+    or other unresolved owner decision is approved.
+  - **P8.5 remains pending** formal owner acceptance.
+  - Production readiness remains **NOT VERIFIED** and release packaging readiness remains
+    **FAIL**.
+- What this does **not** record: any acceptance of the Task 05 design, any R-07 closure, any
+  Track A or Track B authorization, any encryption or policy decision, any commit, push or
+  deployment, and any P8.6 step beyond Task 05J. Task 06 is not started.
+- Immutability confirmed immediately before this entry: this ledger hashed
+  `92967135366c22c91d7479d7a162d2554181ceb343543cca35c13381c1de790a` at 886 lines /
+  57,277 bytes (Git blob `97c474d9001dd3ab81ff2d367bd17f109aad993d`), and the Task 05
+  design document carried the reported Task 05J handoff metadata listed above.
+- Entry method: appended as a new entry before the rules; no earlier entry was edited,
+  renumbered, reconciled or removed (rules 1 and 2). This entry records the owner's
+  decision and changes only this ledger; no implementation, design or other documentation
+  file was modified alongside it.
+
 ## Rules for this ledger
 
 1. New entries are added, never reconciled away. If a later entry supersedes wording,
