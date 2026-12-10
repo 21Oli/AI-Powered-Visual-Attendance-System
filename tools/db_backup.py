@@ -789,14 +789,6 @@ def _exclusive_open(target: Path, flags: int) -> int:
     return os.open(target, flags, 0o600)
 
 
-def _discard_own_partial(target: Path) -> None:
-    """Remove the file this call created, and ignore a removal failure."""
-    try:
-        os.unlink(target)
-    except OSError:  # pragma: no cover - a removal failure is not fatal here
-        pass
-
-
 def save_manifest(manifest: BackupManifest, path: Path) -> Path:
     """Write ``manifest`` as JSON to ``path``; refuse an existing path.
 
@@ -811,6 +803,14 @@ def save_manifest(manifest: BackupManifest, path: Path) -> Path:
     platforms. It is not a general filesystem security guarantee: a link
     created inside a parent directory this account does not control is outside
     what this function can prove.
+
+    A write, flush or `fsync` failure does **not** delete the path. Deleting by
+    pathname would remove whatever object that name refers to at that moment,
+    and another process may have replaced this file in the meantime. No
+    portable, race-free "delete only this file" operation exists with the
+    filesystem calls used here, so the incomplete file is left in place and the
+    raised error says that a partial manifest may remain. Protecting another
+    process's file takes priority over automatic removal.
 
     Available for a later stage and for tests that use a temporary directory
     they own. The L1 CLI never calls it, so no real manifest is created.
@@ -846,10 +846,14 @@ def save_manifest(manifest: BackupManifest, path: Path) -> Path:
     try:
         handle = os.fdopen(descriptor, "wb")
     except OSError as exc:  # pragma: no cover - a closed-descriptor failure
-        os.close(descriptor)
-        _discard_own_partial(target)
+        try:
+            os.close(descriptor)
+        except OSError:  # pragma: no cover - already closed
+            pass
         raise DestinationError(
-            f"manifest could not be written ({type(exc).__name__})"
+            f"manifest could not be prepared for writing "
+            f"({type(exc).__name__}); an empty or partial manifest file may "
+            "remain and is not removed"
         ) from None
 
     try:
@@ -858,10 +862,11 @@ def save_manifest(manifest: BackupManifest, path: Path) -> Path:
             handle.flush()
             os.fsync(handle.fileno())
     except OSError as exc:
-        _discard_own_partial(target)
         raise DestinationError(
-            f"manifest could not be written ({type(exc).__name__}); the "
-            "incomplete file was removed"
+            f"manifest could not be written ({type(exc).__name__}); a partial "
+            "manifest may remain and is not removed, because deleting by "
+            "pathname could delete a different file that another process "
+            "placed there"
         ) from None
     return target
 

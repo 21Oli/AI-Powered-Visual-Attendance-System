@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -697,6 +698,135 @@ class TestManifestCreation:
         cli.save_manifest(_valid_manifest(), tmp_path / "manifest.json")
         assert seen["flags"] & getattr(cli.os, "O_EXCL", 0)
         assert seen["flags"] & getattr(cli.os, "O_CREAT", 0)
+
+
+# ---------------------------------------------------------------------------
+# Failure cleanup is identity-safe (Task 06A-D)
+# ---------------------------------------------------------------------------
+
+
+def _fail_fsync(_descriptor, *args, **kwargs):
+    raise OSError("synthetic fsync failure")
+
+
+class TestFailureCleanup:
+    def test_write_failure_leaves_the_partial_file_and_says_so(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        path = tmp_path / "manifest.json"
+        monkeypatch.setattr(cli.os, "fsync", _fail_fsync)
+        with pytest.raises(cli.DestinationError) as excinfo:
+            cli.save_manifest(_valid_manifest(), path)
+        message = str(excinfo.value)
+        assert "OSError" in message
+        assert "may remain" in message
+        assert "is not removed" in message
+        assert "was removed" not in message
+        assert str(path) not in message  # sanitized: no filesystem path
+        assert path.is_file()  # the incomplete file is kept
+
+    def test_write_failure_does_not_unlink_any_pathname(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        path = tmp_path / "manifest.json"
+        seen: list[str] = []
+
+        def _trap(target):
+            seen.append(str(target))
+            raise AssertionError("a failure path must not delete by pathname")
+
+        monkeypatch.setattr(cli.os, "unlink", _trap)
+        monkeypatch.setattr(cli.os, "fsync", _fail_fsync)
+        with pytest.raises(cli.DestinationError):
+            cli.save_manifest(_valid_manifest(), path)
+        assert seen == []
+        assert path.is_file()
+
+    def test_a_replacement_file_at_the_path_survives_a_write_failure(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """The pathname-substitution race on the write/flush/fsync path.
+
+        The interposed creation step plays the other actor: it closes the
+        descriptor this call created, removes that file, puts a different file
+        at the same pathname, and hands back a write sink that is not the
+        manifest name. The write then fails, and the replacement must still be
+        there, unchanged. No sleep and no second process are involved.
+
+        The other actor can only act once the file it removes is closed, so the
+        descriptor is closed inside the interposed step here; this host refuses
+        to remove or rename an open file (``WinError 5``).
+        """
+        path = tmp_path / "manifest.json"
+        replacement = "{\"replacement\": true}\n"
+        original = cli._exclusive_open
+
+        def _actor_interpose(target, flags):
+            descriptor = original(target, flags)
+            os.close(descriptor)
+            os.unlink(target)
+            target.write_text(replacement, encoding="utf-8")
+            sink = tmp_path / "sink.bin"
+            sink_fd = os.open(sink, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+            os.unlink(sink)
+            return sink_fd
+
+        monkeypatch.setattr(cli, "_exclusive_open", _actor_interpose)
+        monkeypatch.setattr(cli.os, "fsync", _fail_fsync)
+        with pytest.raises(cli.DestinationError) as excinfo:
+            cli.save_manifest(_valid_manifest(), path)
+        assert "was removed" not in str(excinfo.value)
+        assert path.read_text(encoding="utf-8") == replacement
+
+    def test_a_replacement_file_at_the_path_survives_a_fdopen_failure(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """The same race on the descriptor-to-stream path.
+
+        Here the created file is closed by the failure step itself, so the
+        actor can remove it and put a different file at the same pathname. That
+        replacement must still exist, unchanged, after the refusal.
+        """
+        path = tmp_path / "manifest.json"
+        replacement = "{\"replacement\": true}\n"
+
+        def _actor_fdopen(descriptor, _mode):
+            os.close(descriptor)
+            os.unlink(path)
+            path.write_text(replacement, encoding="utf-8")
+            raise OSError("synthetic fdopen failure")
+
+        monkeypatch.setattr(cli.os, "fdopen", _actor_fdopen)
+        with pytest.raises(cli.DestinationError) as excinfo:
+            cli.save_manifest(_valid_manifest(), path)
+        message = str(excinfo.value)
+        assert "OSError" in message
+        assert "is not removed" in message
+        assert "was removed" not in message
+        assert path.read_text(encoding="utf-8") == replacement
+
+    def test_fdopen_failure_keeps_the_file_and_does_not_delete_it(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        path = tmp_path / "manifest.json"
+
+        def _fail_fdopen(_descriptor, _mode):
+            raise OSError("synthetic fdopen failure")
+
+        monkeypatch.setattr(cli.os, "fdopen", _fail_fdopen)
+        with pytest.raises(cli.DestinationError) as excinfo:
+            cli.save_manifest(_valid_manifest(), path)
+        message = str(excinfo.value)
+        assert "may remain" in message
+        assert "was removed" not in message
+        assert path.is_file()
+        assert path.read_bytes() == b""
+
+    def test_no_pathname_cleanup_remains_in_the_module(self) -> None:
+        code = _code_only()
+        assert "_discard_own_partial" not in code
+        assert "unlink" not in code
+        assert ".remove(" not in code
 
 
 # ---------------------------------------------------------------------------
