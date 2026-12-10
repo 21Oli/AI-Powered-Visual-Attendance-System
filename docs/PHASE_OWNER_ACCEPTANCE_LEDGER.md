@@ -923,6 +923,46 @@ for current status only; every historical entry above is unchanged)
   decision and changes only this ledger; no implementation, design or other documentation
   file was modified alongside it.
 
+## P8.6 Task 06A — owner authorization for Track A stage A1a at level L1 (2026-12-10)
+
+- **Owner authorization — Track A A1a/L1.** The project owner explicitly authorized
+  **Track A, stage A1a, level L1** in the project conversation on **2026-12-10**. §15 item 19
+  and §5.12.2 of `docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md`
+  record the decision.
+- **Authorization model: Option A — process control outside the tools** (§5.12.3), approved by
+  the owner. Neither tool reads this ledger, and neither tool has an authorization-level input.
+- Scope of the authorization: offline, synthetic-only coding and offline unit tests of the
+  backup CLI foundation (`tools/db_backup.py`): argument parsing, destination validation,
+  sanitized-output helpers, the manifest object and the exit-code table.
+- Explicitly **not** authorized by this decision:
+  - Track A stages **A1b/L2, A2/L3, A3/L4 and A4/L4** — still not recorded and not authorized.
+  - Track B stages **B1/L1, B2/L2 and B3/L3–L4** — still not recorded and not authorized.
+  - No database connection of any kind, no `pg_dump`, `pg_restore`, `psql` or encryption
+    subprocess, no real credential or DSN, no real application, attendance, audit or employee
+    data, and no retained backup artifact or manifest.
+  - No scheduling, retention pruning, offsite storage, restore functionality or restore tool.
+  - No tool-enforced authorization-level input. The operator cannot declare a level to the tool.
+- Unchanged by this authorization:
+  - **Encryption option A / B remains unresolved**, and no encryption mechanism is approved.
+  - **R-07 remains OPEN.** Task 06A does not close R-07 and does not establish production
+    readiness.
+  - Every other §15 item remains unresolved.
+  - No other decision in §15 is approved by this entry.
+- **This entry records an authorization decision, not acceptance of completed implementation.**
+  It does not accept stage A1a as complete, and it does not convert any `NOT TESTED` or
+  `NOT VERIFIED` item into a pass.
+- Evidence referenced by this decision:
+  - `docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md` — §5.12.2 (L1
+    status and prerequisites), §5.12.3 (authorization application) and §15 item 19.
+  - `tools/db_backup.py` and `tests/test_db_backup_cli.py` — the L1 foundation and its offline
+    synthetic tests, created under this authorization by Task 06A.
+- What this does **not** record: acceptance of stage A1a or of any later stage; closure of R-07 or
+  of any finding; an encryption, retention, scheduling, offsite, ACL, credential, allowlist or
+  isolation decision; deployment or production readiness; release packaging readiness (**FAIL**,
+  unchanged); any commit, push or deployment; or any P8.6 step beyond Task 06A.
+- Entry method: appended as a new entry before the rules; no earlier entry was edited, renumbered,
+  reconciled or removed (rules 1 and 2).
+
 ## Rules for this ledger
 
 1. New entries are added, never reconciled away. If a later entry supersedes wording,

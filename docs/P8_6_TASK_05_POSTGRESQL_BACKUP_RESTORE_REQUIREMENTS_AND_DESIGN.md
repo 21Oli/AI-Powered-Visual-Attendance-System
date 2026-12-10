@@ -1,17 +1,18 @@
 # P8.6 Task 05 — PostgreSQL Backup and Restore Requirements and Design
 
-**Status:** DESIGN ONLY — NO IMPLEMENTATION
+**Status:** DESIGN — the stage A1a / level L1 foundation of `tools/db_backup.py` is implemented for offline synthetic-only use (Task 06A); no backup, restore or later stage is implemented
 **Task:** P8.6 Task 05 (revised by Task 05A) — PostgreSQL Backup and Restore Requirements and Design
 **Finding under design:** R-07 (Medium) — No PostgreSQL dump/restore tooling
 **Date of design:** 2026-12-08
-**Revision:** 2026-12-10 (Task 05N — prerequisite-scope correction: level L3 is stated as inheriting every L2 prerequisite, items 10 and 11 are stated as level L4 prerequisites, items 15 and 18 as Track B prerequisites only, and item 14 as the retention-time immutability confirmation that leaves §5.11 immutability in force for an L2 artifact; no decision is recorded; see §17)
-**Previous revisions:** 2026-12-10 (Task 05M — consistency corrections to Task 05L: the authorization is stated as a **proposed** process control outside the tools, pending §15 item 19 (§5.12.3); item 14 is stated as an A2 prerequisite at L3 and above only; §15 item 19 lets the owner record that no stage or level is authorized); 2026-12-10 (Task 05L — consolidated design-review corrections: the stage prerequisite lists name §15 items 4, 14 and 20, the Windows ACL refusal is stated for backup as well as restore, and three cross-references and one exit-code bullet are corrected; no decision is recorded); 2026-12-09 (Task 05I — level L1 needs the explicit owner authorization of §15 item 19 and no other item; the L1 status stays `NOT AUTHORIZED`); 2026-12-09 (Task 05G — four authorization levels that separate synthetic-only work from real-data backup, fixed Option A backup sequence, current-revision wording); 2026-12-09 (Task 05F — conditional encryption behavior and manifest encryption record); 2026-12-09 (Task 05E — fail-closed SSL client-key policy, separate backup/restore authorization tracks and restore-isolation safety wording); 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment); 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
+**Revision:** 2026-12-10 (Task 06A — the owner authorization for stage A1a at level L1 is recorded in §5.12.2, §5.12.3 and §15 item 19, and the L1 foundation is implemented in `tools/db_backup.py` with offline synthetic tests; every other stage and level stays unauthorized)
+**Previous revisions:** 2026-12-10 (Task 05O — Track B prerequisite correction: the supported PostgreSQL version range (item 10) is a prerequisite of every Track B stage for the version gate of §8.2, and the role and grant export decision (item 11) is a prerequisite of stage B3 only; Track A is unchanged and no decision is recorded; see §17); 2026-12-10 (Task 05N — prerequisite-scope correction: level L3 is stated as inheriting every L2 prerequisite, items 10 and 11 are stated as level L4 prerequisites, items 15 and 18 as Track B prerequisites only, and item 14 as the retention-time immutability confirmation that leaves §5.11 immutability in force for an L2 artifact; no decision is recorded); 2026-12-10 (Task 05M — consistency corrections to Task 05L: the authorization is stated as a **proposed** process control outside the tools, pending §15 item 19 (§5.12.3); item 14 is stated as an A2 prerequisite at L3 and above only; §15 item 19 lets the owner record that no stage or level is authorized); 2026-12-10 (Task 05L — consolidated design-review corrections: the stage prerequisite lists name §15 items 4, 14 and 20, the Windows ACL refusal is stated for backup as well as restore, and three cross-references and one exit-code bullet are corrected; no decision is recorded); 2026-12-09 (Task 05I — level L1 needs the explicit owner authorization of §15 item 19 and no other item; the L1 status stays `NOT AUTHORIZED`); 2026-12-09 (Task 05G — four authorization levels that separate synthetic-only work from real-data backup, fixed Option A backup sequence, current-revision wording); 2026-12-09 (Task 05F — conditional encryption behavior and manifest encryption record); 2026-12-09 (Task 05E — fail-closed SSL client-key policy, separate backup/restore authorization tracks and restore-isolation safety wording); 2026-12-09 (Task 05D — encrypted SSL client-key handling and allowlist read-integrity alignment); 2026-12-09 (Task 05C — SSL credential separation, credential-mode resolution, child-process environment and allowlist ownership/TOCTOU corrections); 2026-12-09 (Task 05B — credential resolution, allowlist integrity, restore isolation and backup-immutability corrections); 2026-12-09 (Task 05A — security and consistency corrections)
 **Document path:** `docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md`
 
-This document is a requirements and technical design. It does not implement `tools/db_backup.py`
-or `tools/db_restore.py`, does not modify any existing file, does not touch the database, and
-does not close R-07. Every policy below is a **proposal** for owner review unless stated
-otherwise; no policy in this document is approved.
+This document is a requirements and technical design. The design itself implements nothing; Task
+06A implements only the stage A1a / level L1 foundation of `tools/db_backup.py` (§5.12.2), which
+opens no connection, starts no subprocess and writes no artifact. `tools/db_restore.py` does not
+exist. No database is touched and R-07 stays OPEN. Every policy below is a **proposal** for owner
+review unless stated otherwise; no policy in this document is approved.
 
 ---
 
@@ -292,8 +293,8 @@ Each row is a **proposed default** requiring owner confirmation. Nothing here is
 | Completed backup artifacts | Immutable; non-empty destination refused; no overwrite option (§5.11) | Safety requirement (new in Task 05B) | Requires owner confirmation |
 | Credential handling | Restricted temporary libpq password file for the database password only; the secret comes from the original source, never from a masked DSN; no secrets in `argv` (§5.8) | `src/db.py` masks passwords; existing CLIs take no DSN argument | **REQUIRES OWNER APPROVAL — mechanism does not exist today** |
 | SSL client keys | **All client-key material refused** in the initial version: `sslpassword` (empty or not), `sslkey` or `sslcert` set, or an unset `sslkey` that resolves to an existing default key file; an absent encryption marker is never accepted as proof (§5.8.10) | `src/db.py` masks `sslpassword`; no preflight check can establish that a key cannot ask for a passphrase | **REQUIRES OWNER DECISION — refusal policy proposed, no mechanism** |
-| Implementation authorization | Two independent tracks (backup, restore) with separate prerequisites; no track authorized today (§5.12) | Task 05E consistency correction | **NOT AUTHORIZED — owner decision required per track** |
-| Authorization levels | Four levels: L1 synthetic-only development, L2 controlled validation on a disposable synthetic database, L3 real metadata backup, L4 production-capable operation; L1 and L2 need no encryption decision and neither authorizes real data (§5.12.1); L1 needs the owner authorization of §15 item 19 and no other item (§5.12.2) | Safety requirement (new in Task 05G; L1 prerequisites in Task 05H; authorization requirement clarified in Task 05I) | **NOT AUTHORIZED — no level applied, and the L1 authorization is not recorded** |
+| Implementation authorization | Two independent tracks (backup, restore) with separate prerequisites; only Track A stage A1a at level L1 is authorized (2026-12-10), and every other stage needs its own decision (§5.12) | Task 05E consistency correction; authorization recorded in Task 06A | **PARTIALLY AUTHORIZED — A1a / L1 only; every other stage requires an owner decision** |
+| Authorization levels | Four levels: L1 synthetic-only development, L2 controlled validation on a disposable synthetic database, L3 real metadata backup, L4 production-capable operation; L1 and L2 need no encryption decision and neither authorizes real data (§5.12.1); L1 needs the owner authorization of §15 item 19 and no other item (§5.12.2) | Safety requirement (new in Task 05G; L1 prerequisites in Task 05H; authorization requirement clarified in Task 05I) | **AUTHORIZED FOR SYNTHETIC-DATA DEVELOPMENT ONLY — stage A1a / level L1 recorded 2026-12-10; no other stage or level authorized** |
 | Manifest lifecycle | A manifest is staged, published or abandoned; it is evidence of a completed backup only after publication with its artifact (§7.5.1) | Safety requirement (new in Task 05H) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
 | Backup publication boundary | One directory-level rename of a verified staging directory; the destination must not exist; the same filesystem or volume is required; durability, cleanup success and recovery from an ambiguous outcome are not claimed (§7.5.2) | Safety requirement (new in Task 05H) | **REQUIRES OWNER APPROVAL — platform rename behaviour NOT VERIFIED** |
 | Allowlist read integrity | One read from one pinned handle, then a path identity and metadata recheck; no claim that a single hash or read detects every concurrent modification (§5.9.2 check 10, §5.9.5) | Safety requirement (new in Task 05C, aligned in Task 05D) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
@@ -1253,7 +1254,8 @@ and a collision is rejected. Both rules cannot hold. The corrected policy:
 §15 previously said that implementation must not begin until every owner decision is resolved,
 while §18 said the backup tool could be built and tested on synthetic data. Both cannot govern.
 Task 05E separates the two tracks. Task 05G adds the levels that separate synthetic-only work
-from real-data work (§5.12.1). **Neither track and no level is authorized today.**
+from real-data work (§5.12.1). **Neither track is authorized today except stage A1a at level L1
+(owner decision, 2026-12-10), and no other level is authorized.**
 
 **Status labels used in this section.** They describe the framework; this document applies none
 of them.
@@ -1269,7 +1271,8 @@ of them.
 #### 5.12.1 Authorization levels (Task 05G)
 
 Four levels separate synthetic work from real-data work. They are cumulative: a higher level
-includes the lower one. **No level is authorized today, and this document applies none of them.**
+includes the lower one. **Only level L1, for stage A1a, is authorized (2026-12-10). No other
+level is authorized, and this document applies none of them.**
 
 | Level | Activity | Database | Destination | Encryption decision needed |
 |---|---|---|---|---|
@@ -1301,7 +1304,7 @@ Rules:
   stage A1b, level L2, L3 or L4, and it does not authorize any Track B stage. Every later stage
   needs its own recorded authorization (§5.12.2, §15 item 19).
 - **The labels are not approvals.** No level is applied without an explicit owner decision
-  (§15 item 19). No level is authorized today.
+  (§15 item 19). No level other than L1 at stage A1a is authorized today.
 
 #### 5.12.2 Level L1 authorization and minimum prerequisites (Task 05H; corrected by Task 05I)
 
@@ -1309,15 +1312,17 @@ Rules:
 authorization recorded under §15 item 19 that names stage A1a and level L1. It needs no other
 item in §15 and no encryption decision.
 
-**The current status: `NOT AUTHORIZED`.** §15 item 19 records no authorization today, so level L1
-may not start. The wording "L1 needs no §15 item" that Task 05H used is corrected here. It meant
+**The current status: `AUTHORIZED FOR SYNTHETIC-DATA DEVELOPMENT ONLY`, for stage A1a at level
+L1 only (recorded 2026-12-10).** §15 item 19 records that decision. It covers stage A1a only:
+A1b, A2, A3, A4 and every Track B stage remain not recorded and not authorized. The wording
+"L1 needs no §15 item" that Task 05H used is corrected here. It meant
 that L1 needs no prerequisite beyond the item 19 authorization. It never meant that L1 is
 authorized by itself, and it did not mean that publishing or reviewing this design, or silence
 from the owner, is approval.
 
 | L1 requirement | Status |
 |---|---|
-| Explicit owner authorization for stage A1a at level L1, recorded under §15 item 19 | **Required — not recorded today** |
+| Explicit owner authorization for stage A1a at level L1, recorded under §15 item 19 | **Recorded 2026-12-10 — stage A1a / level L1 only** |
 | Any other §15 item | None |
 | Encryption option (item 1) or encryption mechanism and verification (item 2) | None |
 | Credential mechanism (item 5) and child environment (item 17) | None at L1; both are required at L2 |
@@ -1361,17 +1366,20 @@ completed artifact is retained only from L3 (§5.12; Task 05M, clarified in Task
 keeps every L3 prerequisite and adds items 7–11. Nothing in L2, L3 or L4 is weakened by this
 change.
 
-**Track B is unchanged.** Every prerequisite in the Track B table stays a prerequisite of stage
-B1, because a restore writes to a database and every gate is part of the code under test. Level
-L1 in §5.12.1 bounds the data and the artifacts a run may touch; it does not mean that every
-activity labelled L1 is free of owner decisions. An A1a/L1 authorization under §15 item 19 does
+**Track B prerequisite scope.** Every prerequisite in the Track B table is a prerequisite of stage
+B1 when its row names no later stage, because a restore writes to a database and every gate is part
+of the code under test. The version range (item 10) is required at every Track B stage, because
+the version gate of §8.2 is part of that code. The role and grant export decision (item 11) is
+required at stage B3 only, because only a real-target restore into a fresh cluster depends on it
+(§5.7; Task 05O). Level L1 in §5.12.1 bounds the data and the artifacts a run may touch; it does
+not mean that every activity labelled L1 is free of owner decisions. An A1a/L1 authorization under §15 item 19 does
 not authorize any Track B stage. No stage and no level is authorized by this task.
 
 #### Track A — backup CLI (`tools/db_backup.py`)
 
 | Stage | Level | Prerequisite decisions | Proposed label today |
 |---|---|---|---|
-| A1a — synthetic-only coding and offline tests, no database connection, no subprocess and no credential | L1 | **§15 item 19 only** — an explicit owner authorization naming stage A1a and level L1; no other item and no encryption decision; the L1 boundaries of §5.12.2 apply | NOT AUTHORIZED |
+| A1a — synthetic-only coding and offline tests, no database connection, no subprocess and no credential | L1 | **§15 item 19 only** — an explicit owner authorization naming stage A1a and level L1; no other item and no encryption decision; the L1 boundaries of §5.12.2 apply | AUTHORIZED FOR SYNTHETIC-DATA DEVELOPMENT ONLY (2026-12-10) |
 | A1b — controlled validation against a disposable synthetic database | L2 | A1a complete, plus §15 items 5, 17 and 20 (the publication mechanism must be approved before the boundary of §7.5.2 is validated), plus a recorded owner authorization for the run, a disposable loopback-only instance, and a disposable destination the run removes | NOT AUTHORIZED |
 | A2 — handling real application metadata | L3 | A1b complete, so items 5, 17 and 20 stay in force, plus the encryption decision (item 1) and, if Option A, its mechanism and verification procedure (item 2), plus an owner-approved restricted destination (§5.2, §15 item 1), plus the immutability confirmation of item 14 for retained artifacts (Task 05L; Task 05N) | NOT AUTHORIZED |
 | A3 — a backup represented as production-capable | L4 | A2 complete, plus items 7, 8, 9, 10 and 11, plus host evidence for §5.8.8 | NOT AUTHORIZED |
@@ -1388,8 +1396,9 @@ owner decision, and no Track A level names either item.
 
 #### Track B — restore CLI (`tools/db_restore.py`)
 
-Stricter, because a restore writes to a database. **Every item below is a prerequisite, and no
-Track A stage unlocks any of them.**
+Stricter, because a restore writes to a database. **Every item below is a prerequisite of a Track
+B stage, and no Track A stage unlocks any of them.** An item is a prerequisite of stage B1 unless
+its row names a later stage (Task 05O).
 
 | Prerequisite | Decision |
 |---|---|
@@ -1402,13 +1411,15 @@ Track A stage unlocks any of them.**
 | Empty-target validation demonstrated | §15 item 6, plus §16 step 12 against a real PostgreSQL 18 database |
 | Client-key policy | §15 items 15 and 18 |
 | Child environment | §15 item 17 |
+| Version compatibility | §15 item 10 (supported PostgreSQL version range). The version gate of §8.2 compares the manifest's server major version with the target's and refuses a mismatch (exit 7, §5.6). Required at every Track B stage: stage B1 codes and tests the gate, and stages B2 and B3 run it (Task 05O) |
+| Role and grant export | §15 item 11. Stage B3 only: the dump holds no role or grant, so a real-target restore into a fresh cluster needs the decision on a separate role/grant procedure (§5.7). Stages B1 and B2 do not need it (Task 05O) |
 | Windows restore | Prohibited while Windows ACL and handle verification are `NOT VERIFIED` (§5.9.1, §5.9.2 check 9, §5.9.5) |
 
 | Stage | Prerequisite | Proposed label today |
 |---|---|---|
-| B1 — coding and offline tests (L1) | Every prerequisite above | NOT AUTHORIZED |
+| B1 — coding and offline tests (L1) | Every prerequisite above except item 11, which stage B3 adds (Task 05O) | NOT AUTHORIZED |
 | B2 — controlled validation on a disposable loopback instance (L2) | B1, plus approved isolation and demonstrated empty-target validation | NOT AUTHORIZED |
-| B3 — restore on a real target (L3 and L4 equivalent) | B2, plus validated isolation evidence and owner acceptance | PRODUCTION USE NOT AUTHORIZED |
+| B3 — restore on a real target (L3 and L4 equivalent) | B2, plus §15 item 11 (role and grant export), plus validated isolation evidence and owner acceptance | PRODUCTION USE NOT AUTHORIZED |
 
 **Nothing in this section authorizes work.** Track A completion does not imply Track B, and no
 level of §5.12.1 unlocks a Track B stage that the table above does not name. No label is applied
@@ -1417,10 +1428,10 @@ stage A1a; stage A1b and every Track B stage need their own record.
 
 #### 5.12.3 How a recorded authorization is applied (Task 05L)
 
-The authorization of §5.12.2 is an **owner record**. This section **proposes** that the record is
-a process control outside the tools, and it does not claim that the owner has approved that
-model. The model is pending §15 item 19. Neither tool has an authorization-level input today,
-and no tool technically enforces the ledger authorization (Task 05M).
+The authorization of §5.12.2 is an **owner record**. The owner approved on 2026-12-10 that the
+record is a **process control outside the tools**, and that model governs both tools (Task 05M).
+Neither tool has an authorization-level input today, and no tool technically enforces the ledger
+authorization.
 
 - Neither tool has an argument, an environment variable, a configuration value or a file that
   declares a level or a stage. Neither tool reads the acceptance ledger. There is no
@@ -1437,10 +1448,10 @@ and no tool technically enforces the ledger authorization (Task 05M).
 - A tool-enforced, owner-controlled level input is **not designed**. Whether to add one, and how
   it would be protected from an operator granting the level to itself, is part of §15 item 19 and
   stays an owner decision.
-- So §15 item 19 has two possible answers, and this section selects neither: the proposed
-  process control, or a tool-enforced, owner-controlled input that does not exist yet. Until the
-  owner records one of them, nothing in this document is an enforcement rule, and a run is
-  authorized only by the owner's record and not by the tool.
+- So §15 item 19 had two possible answers: the process control, or a tool-enforced,
+  owner-controlled input that does not exist yet. The owner selected the process control on
+  2026-12-10, so a run is authorized only by the owner's record and not by the tool. A
+  tool-enforced level input remains a separate owner decision and is not designed.
 
 ---
 
@@ -1474,13 +1485,13 @@ and no tool technically enforces the ledger authorization (Task 05M).
 | Restore isolation | No real-target safety claim until the owner approves isolation and controlled testing validates it; preferred design is an isolated disposable instance reachable only by the restore process; otherwise refuse or stay unapproved | §5.10.2 (new mechanism, restated in Task 05E) | **UNRESOLVED — owner must choose an approach; real-target restore NOT AUTHORIZED** |
 | Empty-target definition | Enumerated allowed object set (system catalogs, `public` schema with no objects, `plpgsql`) | §5.10.1 (new in Task 05B) | Requires owner confirmation |
 | Completed backup artifacts | Immutable; non-empty destination refused; no overwrite option | §5.11 (new in Task 05B) | Requires owner confirmation |
-| Implementation authorization | Two independent tracks (backup, restore) with separate prerequisites; no track authorized today | §5.12 (new in Task 05E) | **NOT AUTHORIZED — owner decision required per track** |
-| Synthetic-data authorization boundary | Four levels: L1 synthetic-only development, L2 controlled validation on a disposable synthetic database, L3 real metadata backup, L4 production-capable operation; L1 and L2 need no encryption decision and neither authorizes real data; L1 needs the §15 item 19 owner authorization and no other item | §5.2, §5.12.1 (new in Task 05G), §5.12.2 (new in Task 05H, authorization rule clarified in Task 05I) | **REQUIRES OWNER APPROVAL — no level authorized; the L1 authorization is not recorded** |
+| Implementation authorization | Two independent tracks (backup, restore) with separate prerequisites; only Track A stage A1a at level L1 is authorized (2026-12-10), and every other stage needs its own decision | §5.12 (new in Task 05E); A1a/L1 recorded in Task 06A | **PARTIALLY AUTHORIZED — A1a / L1 only; every other stage requires an owner decision** |
+| Synthetic-data authorization boundary | Four levels: L1 synthetic-only development, L2 controlled validation on a disposable synthetic database, L3 real metadata backup, L4 production-capable operation; L1 and L2 need no encryption decision and neither authorizes real data; L1 needs the §15 item 19 owner authorization and no other item | §5.2, §5.12.1 (new in Task 05G), §5.12.2 (new in Task 05H, authorization rule clarified in Task 05I) | **PARTIALLY RECORDED — stage A1a / level L1 authorized 2026-12-10; no other level authorized** |
 | Manifest lifecycle | A manifest is staged, published or abandoned; it is evidence of a completed backup only after publication with its artifact, and no field acts as a completion marker | §7.5.1 (new in Task 05H) | **REQUIRES OWNER APPROVAL — no implementation evidence** |
 | Backup publication boundary | One directory-level rename of a verified staging directory on the same volume; the destination must not exist; atomic visibility is a design requirement, while durability, cleanup success and recovery from an ambiguous outcome are not claimed | §7.5.2 (new in Task 05H) | **REQUIRES OWNER APPROVAL — platform rename behaviour `NOT VERIFIED`** |
 | Backup destination approval (Task 05L) | Levels L3 and L4 require an owner-approved restricted destination; the approval is recorded as part of §15 item 1 and is not a separate register item | §5.2, §5.12.1, §15 item 1 | **REQUIRES OWNER DECISION — attached to item 1** |
 
-No decision is marked APPROVED. All are proposals.
+No decision other than the stage A1a / level L1 authorization is marked APPROVED (§15 item 19, 2026-12-10). All other rows are proposals.
 
 ---
 
@@ -1979,7 +1990,8 @@ or approves an allowlist entry.
   safe, and it refuses (exit 2) where the approved isolation approach cannot be established.
   Windows restore stays refused while ACL and handle verification are `NOT VERIFIED`.
 - **Authorization is tracked, not implied:** backup and restore have separate tracks (§5.12).
-  No stage is authorized today, and neither tool claims an authorization it does not have.
+  Only stage A1a at level L1 is authorized (2026-12-10), and neither tool claims a wider
+  authorization than it holds.
 - **Child environment is not inherited:** only `PATH`, `SYSTEMROOT`/`WINDIR`, `PGPASSFILE` and a
   fixed `PGAPPNAME` are passed; every other `PG*` variable is absent, so an inherited variable
   cannot change the target or supply a credential (§5.8.8).
@@ -2457,24 +2469,25 @@ lists. In particular:
     are authorized, using the labels in §5.12 and the levels in §5.12.1. Record each one as a
     separate entry, so that an authorization for **stage A1a at level L1** cannot be read as an
     authorization for A1b, A2, A3, A4 or any Track B stage:
-    - Track A — `A1a / L1`: **not recorded**; `A1b / L2`: **not recorded**; `A2 / L3`: **not
-      recorded**; `A3 / L4`: **not recorded**; `A4 / L4`: **not recorded**.
+    - Track A — `A1a / L1`: **recorded 2026-12-10 — AUTHORIZED FOR SYNTHETIC-DATA
+      DEVELOPMENT ONLY**; `A1b / L2`: **not recorded**; `A2 / L3`: **not recorded**;
+      `A3 / L4`: **not recorded**; `A4 / L4`: **not recorded**.
     - Track B — `B1 / L1`: **not recorded**; `B2 / L2`: **not recorded**; `B3 / L3–L4`: **not
       recorded**.
 
-    No entry carries an approving name, date or label, because the owner has supplied none. The
-    owner may also record explicitly that **no stage and no level is authorized**; that is a
-    complete answer to this item and not an omission (Task 05M). No authorization may be inferred
+    Only the `A1a / L1` entry carries an approving date, because the owner supplied 2026-12-10 for
+    that entry alone; every other entry carries no approving name, date or label. The owner may
+    also record explicitly that **no stage and no level is authorized**; that is a complete answer
+    to this item and not an omission (Task 05M). No authorization may be inferred
     from Task 05J acceptance, from acceptance of this design, from a previous revision of this
     document, or from an entry that names no stage and no level. Stage
     A1a needs this entry and no other item in this list (§5.12.2). Track A work does not authorize
     Track B, level L1 or L2 does not authorize a real-data backup, and a record for one stage or
     level never covers another.
 
-    This item must also state whether authorization enforcement is a **process control outside the
-    tools**, as §5.12.3 proposes, or whether a tool-enforced, owner-controlled level input is
-    required (Task 05L). No such input is designed, and an input the operator can declare for
-    itself is not permitted.
+    The owner recorded on 2026-12-10 that authorization enforcement is a **process control outside
+    the tools**, as §5.12.3 proposes (Task 05L). No tool-enforced level input is approved or
+    designed, and an input the operator can declare for itself is not permitted.
 20. **Backup publication mechanism** (Task 05H): approve one directory-level rename as the only
     publication step together with its preconditions of §7.5.2, and approve the validation that
     must show the platform behaviour: that the rename is atomic on the supported filesystem,
@@ -2513,8 +2526,9 @@ does not unlock a Track B step.
 
 **Track B — restore CLI (independent of Track A)**
 
-5. Owner records the Track B stage that is authorized and resolves §15 items 3, 4, 5, 6, 12, 13,
-   15, 16, 17 and 18.
+5. Owner records the Track B stage that is authorized and resolves §15 items 3, 4, 5, 6, 10, 12,
+   13, 15, 16, 17 and 18. Item 10 (supported version range) is needed at every stage for the
+   version gate of §8.2, and item 11 (role and grant export) before stage B3 (§5.12; Task 05O).
 6. Implement `tools/db_restore.py` per §8 with every gate in §5.9.
 7. Add offline unit tests and opt-in integration tests per §12, including the credential,
    allowlist and client-key cases.
@@ -2539,7 +2553,7 @@ Task 05H, Task 05I or Task 05L.
 
 ---
 
-## 17. Correction history (Task 05A to Task 05N)
+## 17. Correction history (Task 05A to Task 05O)
 
 Task 05A is a documentation-only correction. It changes no code, no test, no ledger, and no
 other document.
@@ -2766,25 +2780,42 @@ owner-decision text, the `NOT AUTHORIZED` labels of every stage and level, the s
 the six publication preconditions, the nine failure stages, the exit-code numbering, the Windows
 and POSIX `NOT VERIFIED` statements, and the R-07 status.
 
+### Correction history (Task 05O)
+
+Task 05O is documentation-only. It corrects the Track B prerequisite scope and records no owner
+decision. It changes no code, test, ledger or other document.
+
+| Correction | Sections changed | Reason |
+|---|---|---|
+| **A — Track B prerequisite scope** | §5.12 Track B (intro, two new rows, B1 and B3 rows), §5.12.2, §16 step 5, §18, Task 05L report §6 and §8 | The Track B table named neither the supported version range (item 10) nor the role and grant export decision (item 11), while the version gate of §8.2 needs an approved range at every restore stage and a real-target restore of §5.7 needs the role/grant answer. Item 10 is now a prerequisite of every Track B stage and item 11 of stage B3 only. Track A is unchanged: both items stay at stage A3 (level L4) |
+| **B — checks** | Task 05L report §7 and §9 | The report records the new cross-check and the correction |
+
+Unchanged by Task 05O: the two encryption options (neither selected), every §15 item status and
+owner-decision text, the `NOT AUTHORIZED` labels of every stage and level, every Track A
+prerequisite, the seven restore gates, the six publication preconditions, the nine failure stages,
+the exit-code numbering, the Windows and POSIX `NOT VERIFIED` statements, and the R-07 status.
+
 ---
 
 ## 18. Recommendation
 
-**NEEDS OWNER DECISIONS. NO IMPLEMENTATION TRACK IS AUTHORIZED.**
+**NEEDS OWNER DECISIONS. ONLY TRACK A STAGE A1a AT LEVEL L1 IS AUTHORIZED (2026-12-10).**
 
 The design is internally consistent after Task 05I and the Task 05L and Task 05M corrections, and
 the remaining gaps are owner decisions and evidence gaps, not contradictions. The two tracks in §5.12 and the four levels in §5.12.1
 replace the earlier single "implementation must not begin" rule:
 
-- **Track A (backup):** NOT AUTHORIZED at every stage. Level L1 (synthetic-only development)
-  needs the explicit owner authorization recorded under §15 item 19 and no other item, and no
-  encryption decision (§5.12.2). Level L2 (controlled validation on a disposable synthetic
+- **Track A (backup):** stage A1a at level L1 is `AUTHORIZED FOR SYNTHETIC-DATA DEVELOPMENT
+  ONLY` (2026-12-10); every other stage is NOT AUTHORIZED. Level L1 (synthetic-only development)
+  needs that record under §15 item 19 and no other item, and no encryption decision (§5.12.2). Level L2 (controlled validation on a disposable synthetic
   database) needs items 5, 17 and 20 and its own recorded owner authorization. Level L3 needs every
   L2 prerequisite as well, plus item 1 with its destination approval, item 2 under Option A,
   item 20 and item 14. Level L4 keeps all of L3 and adds items 7–11 through stage A3. Items 15 and
   18 are Track B prerequisites only, and a listed prerequisite is not a decision (§5.12). No stage
   is production-ready until validation evidence and owner acceptance exist.
-- **Track B (restore):** NOT AUTHORIZED. Every prerequisite in §5.12 applies. Real-target
+- **Track B (restore):** NOT AUTHORIZED. Every prerequisite in §5.12 applies, including the
+  supported version range (item 10) at every stage for the version gate of §8.2 and the role and
+  grant export decision (item 11) before stage B3. Real-target
   restore is PRODUCTION USE NOT AUTHORIZED until the isolation approach (item 13) is approved
   and validated by controlled testing. Windows restore stays prohibited while ACL and handle
   verification are `NOT VERIFIED`.
@@ -2879,11 +2910,11 @@ Task 05E, Task 05F, Task 05G, Task 05H, Task 05I, Task 05L or Task 05M.
   `sslpassword` is absent or blank; the database password is never reused as a key passphrase.
 - No SSL client key is accepted at all: `sslpassword`, `sslkey`, `sslcert` and a default key file
   are refusals, and an absent encryption marker is never treated as proof of an unencrypted key.
-- Backup and restore authorization are separate tracks (§5.12), no track is authorized, and no
-  unresolved owner decision is recorded as approved.
+- Backup and restore authorization are separate tracks (§5.12), only stage A1a at level L1 is
+  authorized, and no unresolved owner decision is recorded as approved.
 - The synthetic-data boundary is stated once (§5.12.1) and used consistently in §5.2, §5.12,
   §6, §15, §16 and §18: L1 and L2 need no encryption decision, neither authorizes real data or a
-  retained artifact, and no level is authorized.
+  retained artifact, and no level other than L1 at stage A1a is authorized.
 - Under Option A the order is fixed (§7.4): plaintext archive validation, encryption,
   verification of the encrypted artifact, SHA-256 and size of the retained artifact, manifest,
   promotion. A verification failure fails closed with exit 6.
@@ -2898,14 +2929,14 @@ Task 05E, Task 05F, Task 05G, Task 05H, Task 05I, Task 05L or Task 05M.
   the final directory holds, the cleanup required and whether the run is reported successful
   (§7.5.3); no failed run is reported as a completed backup and no cleanup failure is reported as
   a success.
-- Level L1 needs the item 19 authorization and no other §15 item; the authorization is not
-  recorded, so L1 is `NOT AUTHORIZED`. L2 to L4 keep every prerequisite they had (§5.12.2), and
-  Track B is unchanged.
+- Level L1 needs the item 19 authorization and no other §15 item; that authorization is recorded
+  for stage A1a only (2026-12-10), and every other stage and level is `NOT AUTHORIZED`. L2 to L4
+  keep every prerequisite they had (§5.12.2), and Track B keeps every prerequisite it had.
 - No statement says that L1 is authorized automatically or that L1 needs no owner authorization;
   every "no §15 item" statement now names the item 19 authorization as the one requirement.
 - No exit-code or test row claims that the tool enforces an authorization level; §5.12.3
-  proposes the authorization as a process control outside the tools, pending §15 item 19, and
-  exit 2 lists only technical refusals.
+  records the authorization as a process control outside the tools (§15 item 19, 2026-12-10),
+  and exit 2 lists only technical refusals.
 - Every §15 item that a stage prerequisite table names appears in §5.12, §15 and §16: items 4, 14
   and 20 are no longer missing from any of them. Item 14 is named only for stage A2 (level L3 and
   above), and level L2 retains no completed artifact.
@@ -2916,6 +2947,9 @@ Task 05E, Task 05F, Task 05G, Task 05H, Task 05I, Task 05L or Task 05M.
   §16 step 1, §18), and no section adds item 15 or item 18 to a Track A level (Task 05N).
 - Level L3 is stated as every L2 prerequisite plus items 1, 2 (Option A), 14 and 20, and items 7–11
   are stated as level L4 only (Task 05N).
+- Track B names the supported version range (item 10) at every stage for the version gate of §8.2
+  and the role and grant export decision (item 11) at stage B3 only, in §5.12, §5.12.2, §16 step
+  5, §18 and the Task 05L report §6 and §8 (Task 05O).
 - Item 14 confirms the retention-time immutability policy; §5.11 rule 1 still covers an L2
   artifact while it is published, so item 14 is not an exemption (§5.11 rule 9, Task 05N).
 - The Windows ACL refusal is stated for the backup path as well as the restore path (§5.8.3, §14,

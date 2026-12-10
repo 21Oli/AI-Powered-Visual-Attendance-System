@@ -11,6 +11,8 @@ status and no owner decision changed.
 **Corrected by Task 05N (2026-12-10):** the prerequisite scope labels in §6 (items 10, 11, 15 and
 18, and the item 14 row) and the readiness sequence in §8. No finding status and no owner
 decision changed.
+**Corrected by Task 05O (2026-12-10):** the Track B scope in the §6 rows for items 10 and 11 and
+the Track B list in §8, plus one check in §7. No finding status and no owner decision changed.
 
 This task corrects documentation only. It records no owner decision, authorizes no track, stage
 or level, closes no finding, and starts no implementation. R-07 stays **OPEN**. Task 06 stays
@@ -164,8 +166,8 @@ before the design can be accepted or any stage can start.
 | 7 | Retention counts and pruning scope | L4 |
 | 8 | Manual-only scheduling responsibility | L4 |
 | 9 | Offsite scope and protection | L4 |
-| 10 | Supported PostgreSQL version range | L4 (stage A3); Track B version gate |
-| 11 | Role and grant export | L4 (stage A3); B3 |
+| 10 | Supported PostgreSQL version range | L4 (stage A3); every Track B stage, for the version gate of §8.2 |
+| 11 | Role and grant export | L4 (stage A3); stage B3 only |
 | 12 | Allowlist administration process, location and the Windows answer | Track B, all stages |
 | 13 | Restore isolation approach and its validating test | B2, B3 |
 | 14 | Immutability confirmation for artifacts that are retained (a stage A2 prerequisite only) | Stage A2 (level L3 and above); L2 retains no completed artifact, while §5.11 rule 1 still covers its artifact until the run removes it (Task 05N) |
@@ -185,6 +187,11 @@ A stage table states that Track A needs neither item 15 nor item 18, because the
 refuses client-key material before the child starts (§5.8.10). Items 7–11 belong to stage A3,
 which is level L4, so level L3 does not need item 10 or item 11. A listed prerequisite is not a
 decision and is not an authorization.
+
+Track B is separate from those levels (Task 05O). The supported version range (item 10) is a
+prerequisite of every Track B stage, because the version gate of §8.2 is part of the code under
+test. The role and grant export decision (item 11) is a prerequisite of stage B3 only, because
+only a real-target restore into a fresh cluster has no roles or grants (§5.7, §5.12).
 
 The Task 05K review read item 18 as blocking Track A at L2 and above. The design's Track A table
 and its "does not need" paragraph say otherwise, and this report follows the design. A stricter
@@ -212,6 +219,7 @@ and does not treat either reading as approved.
 | L2 prerequisite sequence | Pass. Items 5, 17 and 20 are the Track A L2 set in §5.12, §5.12.2, the §15 preamble, §16 step 1 and §18. No section adds item 15 or item 18 to a Track A level (Task 05N) |
 | L3 prerequisite sequence | Pass. Stage A2 requires A1b complete, so L3 now names every L2 item as well as items 1, 2 (Option A), 14 and 20; items 10 and 11 are level L4 only (Task 05N) |
 | Item 14 scope | Pass. §5.11 rule 9 states that rule 1 covers every completed artifact, including an L2 artifact while it is published, and that item 14 confirms the retention-time policy for artifacts that are kept (Task 05N) |
+| Track B prerequisite table | Pass. Design §5.12 names items 3, 4, 5, 6, 10, 12, 13, 15, 16, 17 and 18 for every stage, with item 10 for the version gate of §8.2, and item 11 for stage B3 only. §16 step 5, §18 and this report use the same assignments (Task 05O) |
 
 ---
 
@@ -261,10 +269,13 @@ for that level, because a level includes the level below it and stage A2 require
 | L4 — stages A3 and A4 | Stage A2 complete (so all of L3), plus items 7, 8, 9, 10 and 11, plus host evidence for §5.8.8; stage A4 adds validation evidence and owner acceptance |
 
 Items 3, 4, 6, 12, 13, 15, 16 and 18 are not Track A prerequisites at any level, and items 15 and
-18 are prerequisites of every Track B stage only (§5.12). The Track B table makes its whole list a
-prerequisite of stage B1 and of every later stage: items 3, 4, 5, 6, 12, 13, 15, 16, 17 and 18,
-plus the item 19 entry for the stage. Stage B2 adds approved isolation and demonstrated empty-target
-validation, and stage B3 adds validated isolation evidence and owner acceptance.
+18 are prerequisites of every Track B stage only (§5.12). The Track B table makes this list a
+prerequisite of stage B1 and of every later stage: items 3, 4, 5, 6, 10, 12, 13, 15, 16, 17 and
+18, plus the item 19 entry for the stage. Item 10 is the supported version range that the version
+gate of §8.2 needs at every stage. Item 11 (role and grant export) is a stage B3 prerequisite
+only, because only a real-target restore into a fresh cluster has no roles or grants (§5.7;
+Task 05O). Stage B2 adds approved isolation and demonstrated empty-target validation, and stage B3
+adds validated isolation evidence and owner acceptance.
 
 A listed prerequisite is not an owner decision and not an authorization. These lists state what
 must be recorded before a run; they record nothing, and no level or stage is authorized today.
@@ -291,6 +302,12 @@ separate owner-decision table), §3 (the disposition cells), §4 (the §5.12.3 r
 §7 (four new checks) and §8 (the readiness statement). It changed no finding status and no owner
 decision. The design document changed in the same way where it repeated these points (§1, §5.12.2,
 §5.12.3, §15, §17, §18, Final verification). Nothing was staged or committed.
+
+**Correction by Task 05O.** Task 05O corrected the Track B scope. It changed this report in §6
+(the "Blocks" cells for items 10 and 11), §7 (one new check) and §8 (the Track B list). It changed
+no finding status, no owner decision and no authorization. The design document changed in §5.12
+Track B (the intro and two new rows), §5.12.2, §16 step 5, §17, §18 and Final verification.
+Nothing was staged or committed.
 
 **Correction by Task 05N.** Task 05N reconciled the prerequisite scope labels. It changed this
 report in §6 (the "Blocks" cells for items 10, 11, 15 and 18, and the item 14 row for clarity) and
