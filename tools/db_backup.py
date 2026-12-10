@@ -19,7 +19,9 @@ The design contract is
   nothing inside it is touched.
 * §7.2/§7.3 manifest — the metadata record, with the encryption record written
   only from an owner-selected policy. Neither option is selected today, so the
-  record is absent and no encryption claim is made.
+  record is absent and no encryption claim is made. The record is written with
+  exclusive creation: an existing file, directory or symbolic link is refused,
+  and no existing path is followed or replaced.
 * §11 exit-code contract — one meaning per code, stable across both tools.
 * §5.12.2 L1 boundaries — no connection, no subprocess, no real credential and
   no retained artifact.
@@ -169,20 +171,32 @@ _URI_USERINFO: Final[re.Pattern[str]] = re.compile(
 )
 
 _SECRET_PAIR: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b(?P<key>password|sslpassword)\s*=\s*(?P<value>[^;\s]+)"
+    r"(?i)\b(?P<key>sslpassword|password)\s*=\s*"
+    r"(?P<value>'[^'\n]*'|\"[^\"\n]*\"|[^;\s]+)"
 )
 
 _PLACEHOLDER: Final[str] = "***"
 
 
 def redact_text(text: str) -> str:
-    """Return ``text`` with password-like material replaced by ``***``.
+    """Return ``text`` with the credential shapes this tool recognizes masked.
 
-    Two shapes are handled: the user-information part of a URI-style DSN
-    (``postgresql://user:secret@host``) and a ``password=`` or
-    ``sslpassword=`` keyword pair. The function is pure and never raises for a
-    non-secret string. It is a display guard, not a parser: it never returns
-    the masked value it replaced.
+    Exactly three shapes are handled:
+
+    * the user-information part of a URI-style DSN
+      (``postgresql://user:secret@host``) — it becomes ``***``;
+    * a ``password=`` keyword pair whose value is single-quoted,
+      double-quoted (so the value may hold spaces) or unquoted (it ends at
+      whitespace or ``;``);
+    * an ``sslpassword=`` keyword pair, in the same three value forms.
+
+    Those two labels are the libpq conninfo fields the design names (§7.2).
+    This helper is a display guard, not a secret scanner: an unlabelled token,
+    an API key, a value carried by an environment variable such as
+    ``PGPASSWORD``, or any other credential shape is **not** detected and no
+    such claim is made. The function is pure, it never returns the masked
+    value it replaced, and it raises :class:`UsageError` only for a non-string
+    input.
     """
     if not isinstance(text, str):
         raise UsageError("text to redact must be a string")
@@ -571,6 +585,10 @@ class BackupManifest:
             raise ManifestValidationError("port must be an integer")
         if not 1 <= self.port <= 65535:
             raise ManifestValidationError("port must be between 1 and 65535")
+        if not isinstance(self.format, str):
+            raise ManifestValidationError(
+                f"format must be a string, one of {sorted(_FORMATS)}"
+            )
         if self.format not in _FORMATS:
             raise ManifestValidationError(
                 f"format must be one of {sorted(_FORMATS)}"
@@ -601,6 +619,10 @@ class BackupManifest:
                     "unresolved (§7.3)"
                 )
             return
+        if not isinstance(policy, str):
+            raise ManifestValidationError(
+                "encryption_policy must be a string, 'A' or 'B'"
+            )
         if policy not in _ENCRYPTION_POLICIES:
             raise ManifestValidationError("encryption_policy must be 'A' or 'B'")
         if not isinstance(self.encrypted, bool):
@@ -758,17 +780,90 @@ def build_manifest(
     )
 
 
+def _exclusive_open(target: Path, flags: int) -> int:
+    """Create ``target`` and return its descriptor, or raise.
+
+    The call is separated from :func:`save_manifest` so a test can interpose a
+    path that appears between the preliminary checks and the creation.
+    """
+    return os.open(target, flags, 0o600)
+
+
+def _discard_own_partial(target: Path) -> None:
+    """Remove the file this call created, and ignore a removal failure."""
+    try:
+        os.unlink(target)
+    except OSError:  # pragma: no cover - a removal failure is not fatal here
+        pass
+
+
 def save_manifest(manifest: BackupManifest, path: Path) -> Path:
     """Write ``manifest`` as JSON to ``path``; refuse an existing path.
+
+    Creation is exclusive, so an existing regular file, an existing directory
+    and an existing symbolic link (a dangling one included) are all refused
+    without being followed, truncated or replaced. A path that appears after
+    the preliminary checks is refused by the exclusive creation itself rather
+    than opened. The JSON text is produced before the file is created, so a
+    serialization error leaves no file behind.
+
+    The exclusive creation is a race-free creation of this file on the tested
+    platforms. It is not a general filesystem security guarantee: a link
+    created inside a parent directory this account does not control is outside
+    what this function can prove.
 
     Available for a later stage and for tests that use a temporary directory
     they own. The L1 CLI never calls it, so no real manifest is created.
     """
-    if path.exists():
+    target = Path(path)
+    if os.path.islink(target):
+        raise DestinationError(
+            "manifest path is a symbolic link; a link is not followed and "
+            "nothing was written"
+        )
+    if os.path.isdir(target):
+        raise DestinationError(
+            "manifest path is an existing directory; it is not replaced"
+        )
+    if os.path.lexists(target):
         raise DestinationError("manifest path already exists; it is not replaced")
-    text = manifest.to_json()
-    path.write_text(text, encoding="utf-8", newline="\n")
-    return path
+
+    data = manifest.to_json().encode("utf-8")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    try:
+        descriptor = _exclusive_open(target, flags)
+    except FileExistsError:
+        raise DestinationError(
+            "manifest path appeared after it was checked; it is not replaced "
+            "and nothing was written"
+        ) from None
+    except OSError as exc:
+        raise DestinationError(
+            f"manifest path could not be created exclusively "
+            f"({type(exc).__name__}); nothing was written"
+        ) from None
+
+    try:
+        handle = os.fdopen(descriptor, "wb")
+    except OSError as exc:  # pragma: no cover - a closed-descriptor failure
+        os.close(descriptor)
+        _discard_own_partial(target)
+        raise DestinationError(
+            f"manifest could not be written ({type(exc).__name__})"
+        ) from None
+
+    try:
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as exc:
+        _discard_own_partial(target)
+        raise DestinationError(
+            f"manifest could not be written ({type(exc).__name__}); the "
+            "incomplete file was removed"
+        ) from None
+    return target
 
 
 def load_manifest(path: Path) -> BackupManifest:

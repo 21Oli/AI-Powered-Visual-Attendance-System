@@ -334,8 +334,45 @@ class TestSanitization:
         assert "password=***" in text
         assert "sslpassword=***" in text
 
+    def test_quoted_password_with_spaces_is_redacted(self) -> None:
+        secret = "Synthetic pa55 phrase 9fa2"
+        for text in (
+            f"host=127.0.0.1 password='{secret}' dbname=attendance",
+            f'host=127.0.0.1 password="{secret}" dbname=attendance',
+        ):
+            result = cli.redact_text(text)
+            assert secret not in result
+            assert "password=***" in result
+            assert "dbname=attendance" in result
+
+    def test_quoted_password_with_punctuation_is_redacted(self) -> None:
+        result = cli.redact_text("password='a;b=c d'; host=127.0.0.1")
+        assert "a;b=c d" not in result
+        assert result == "password=***; host=127.0.0.1"
+
+    @pytest.mark.parametrize("key", ["password", "sslpassword", "PASSWORD"])
+    def test_supported_labels_are_redacted(self, key: str) -> None:
+        text = f"{key} = Synthetic-Pa55phrase-9fa2 host=127.0.0.1"
+        result = cli.redact_text(text)
+        assert "Synthetic-Pa55phrase-9fa2" not in result
+        assert f"{key}=***" in result
+        assert "host=127.0.0.1" in result
+
+    def test_uri_without_userinfo_is_unchanged(self) -> None:
+        text = "postgresql://127.0.0.1:55432/attendance"
+        assert cli.redact_text(text) == text
+
     def test_non_secret_text_is_unchanged(self) -> None:
         text = "destination: backups/one, label: nightly, port 55432"
+        assert cli.redact_text(text) == text
+        assert (
+            cli.redact_text("a word that says passwordless is not a pair")
+            == "a word that says passwordless is not a pair"
+        )
+
+    def test_unlabelled_token_is_not_redacted_a_documented_limitation(self) -> None:
+        # The helper is not a secret scanner; this test states the limit.
+        text = "PGPASSWORD=Synthetic-Pa55phrase-9fa2"
         assert cli.redact_text(text) == text
 
     def test_exception_message_hides_supplied_secret(self) -> None:
@@ -499,6 +536,37 @@ class TestManifest:
         manifest = _valid_manifest(encryption_policy="B", encrypted=False)
         assert manifest.to_dict()["encrypted"] is False
 
+    def test_unsupported_format_of_wrong_type_is_rejected_as_validation(self) -> None:
+        for value in (["custom"], {"format": "custom"}, None, 42, True):
+            with pytest.raises(cli.ManifestValidationError, match="format"):
+                _valid_manifest(format=value)
+
+    def test_encryption_policy_of_wrong_type_is_rejected_as_validation(self) -> None:
+        for value in (["A"], {"policy": "A"}, 1, True):
+            with pytest.raises(
+                cli.ManifestValidationError, match="encryption_policy"
+            ):
+                _valid_manifest(encryption_policy=value, encrypted=False)
+
+    def test_malformed_types_from_json_raise_validation_not_type_error(self) -> None:
+        for field, value in (
+            ("format", ["custom"]),
+            ("format", None),
+            ("encryption_policy", {"selected": "A"}),
+            ("encryption_policy", ["B"]),
+        ):
+            payload = _valid_manifest().to_dict()
+            payload[field] = value
+            if field == "encryption_policy":
+                payload["encrypted"] = False
+            with pytest.raises(cli.ManifestValidationError):
+                cli.BackupManifest.from_dict(payload)
+
+    def test_encryption_policy_absent_remains_valid(self) -> None:
+        manifest = _valid_manifest(encryption_policy=None)
+        assert manifest.encryption_policy is None
+        assert "encryption_policy" not in manifest.to_dict()
+
     def test_existing_manifest_file_is_not_replaced(self, tmp_path) -> None:
         path = tmp_path / "manifest.json"
         path.write_text("synthetic", encoding="utf-8")
@@ -511,6 +579,124 @@ class TestManifest:
         path.write_text("{not json", encoding="utf-8")
         with pytest.raises(cli.ManifestValidationError, match="not valid JSON"):
             cli.load_manifest(path)
+
+
+# ---------------------------------------------------------------------------
+# Exclusive manifest creation (correction A)
+# ---------------------------------------------------------------------------
+
+
+def _symlink_or_skip(link: pathlib.Path, target: pathlib.Path, *, directory=False):
+    try:
+        link.symlink_to(target, target_is_directory=directory)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(
+            "symbolic links are not available for this account, so this case "
+            f"did not run ({type(exc).__name__})"
+        )
+
+
+class TestManifestCreation:
+    def test_new_manifest_is_created_with_the_serialized_bytes(self, tmp_path) -> None:
+        manifest = _valid_manifest()
+        path = tmp_path / "manifest.json"
+        returned = cli.save_manifest(manifest, path)
+        assert returned == path
+        assert path.is_file()
+        assert path.read_bytes() == manifest.to_json().encode("utf-8")
+        assert b"\r\n" not in path.read_bytes()
+        assert cli.load_manifest(path) == manifest
+
+    def test_creation_leaves_no_temporary_file(self, tmp_path) -> None:
+        cli.save_manifest(_valid_manifest(), tmp_path / "manifest.json")
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["manifest.json"]
+
+    def test_existing_regular_file_is_refused_and_unchanged(self, tmp_path) -> None:
+        path = tmp_path / "manifest.json"
+        path.write_text("synthetic", encoding="utf-8")
+        with pytest.raises(cli.DestinationError, match="already exists"):
+            cli.save_manifest(_valid_manifest(), path)
+        assert path.read_text(encoding="utf-8") == "synthetic"
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["manifest.json"]
+
+    def test_existing_empty_file_is_refused_and_stays_empty(self, tmp_path) -> None:
+        path = tmp_path / "manifest.json"
+        path.write_text("", encoding="utf-8")
+        with pytest.raises(cli.DestinationError, match="already exists"):
+            cli.save_manifest(_valid_manifest(), path)
+        assert path.read_bytes() == b""
+
+    def test_existing_directory_is_refused(self, tmp_path) -> None:
+        path = tmp_path / "manifest.json"
+        path.mkdir()
+        with pytest.raises(cli.DestinationError, match="directory"):
+            cli.save_manifest(_valid_manifest(), path)
+        assert path.is_dir()
+        assert sorted(p.name for p in path.iterdir()) == []
+
+    def test_dangling_symlink_is_refused_without_writing_through_it(
+        self, tmp_path
+    ) -> None:
+        missing = tmp_path / "not-created-by-the-tool.json"
+        link = tmp_path / "manifest.json"
+        _symlink_or_skip(link, missing)
+        with pytest.raises(cli.DestinationError, match="symbolic link"):
+            cli.save_manifest(_valid_manifest(), link)
+        assert not missing.exists()
+        assert link.is_symlink()
+
+    def test_symlink_refusal_branch_without_a_real_link(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        # On a host that cannot create a link, this covers the refusal branch
+        # itself; it is not evidence about real link behaviour.
+        path = tmp_path / "manifest.json"
+        monkeypatch.setattr(cli.os.path, "islink", lambda _target: True)
+        with pytest.raises(cli.DestinationError, match="symbolic link"):
+            cli.save_manifest(_valid_manifest(), path)
+        assert not path.exists()
+
+    def test_symlink_to_an_existing_file_leaves_the_target_unchanged(
+        self, tmp_path
+    ) -> None:
+        target = tmp_path / "keep.json"
+        target.write_text("synthetic", encoding="utf-8")
+        link = tmp_path / "manifest.json"
+        _symlink_or_skip(link, target)
+        with pytest.raises(cli.DestinationError, match="symbolic link"):
+            cli.save_manifest(_valid_manifest(), link)
+        assert target.read_text(encoding="utf-8") == "synthetic"
+
+    def test_path_that_appears_after_the_check_is_refused(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        path = tmp_path / "manifest.json"
+        original = cli._exclusive_open
+        other_writer = "{\"other\": true}\n"
+
+        def _interpose(target, flags):
+            target.write_text(other_writer, encoding="utf-8")
+            return original(target, flags)
+
+        monkeypatch.setattr(cli, "_exclusive_open", _interpose)
+        with pytest.raises(cli.DestinationError, match="appeared"):
+            cli.save_manifest(_valid_manifest(), path)
+        assert path.read_text(encoding="utf-8") == other_writer
+
+    def test_exclusive_creation_is_used_not_a_plain_overwrite(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        seen: dict[str, int] = {}
+        original = cli._exclusive_open
+
+        def _record(target, flags):
+            seen["flags"] = flags
+            return original(target, flags)
+
+        monkeypatch.setattr(cli, "_exclusive_open", _record)
+        cli.save_manifest(_valid_manifest(), tmp_path / "manifest.json")
+        assert seen["flags"] & getattr(cli.os, "O_EXCL", 0)
+        assert seen["flags"] & getattr(cli.os, "O_CREAT", 0)
 
 
 # ---------------------------------------------------------------------------

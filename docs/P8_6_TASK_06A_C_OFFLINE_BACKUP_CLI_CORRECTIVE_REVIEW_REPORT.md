@@ -1,0 +1,214 @@
+# P8.6 Task 06A-C — Corrective Review and Hardening of the Offline Backup CLI Foundation
+
+**Task:** P8.6 Task 06A-C (corrective addendum to Task 06A)
+
+**Baseline commit:** `4aec212f21ebb50e7db9f5ed0e20243e0289e0a4`
+
+**Repository:** `21Oli/AI-Powered-Visual-Attendance-System` — branch `main`
+
+**Date of this report:** 2026-12-10
+
+**Status:** CORRECTIONS IMPLEMENTED AND TESTED OFFLINE — **implementation acceptance still
+pending owner review**
+
+**Scope:** stage A1a at level L1 only (`tools/db_backup.py`). No other stage, no Track B stage,
+no restore, no encryption decision.
+
+---
+
+## 1. Task06A implementation report
+
+Task 06A left no standalone implementation report in the repository. Its record is the owner
+ledger entry of 2026-12-10 (`docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md`, "Task 06A — owner
+authorization for Track A stage A1a at level L1") and the committed source and test files. This
+document is therefore the narrowly scoped corrective addendum, as the task allowed. No
+historical report is rewritten and no ledger entry is added.
+
+## 2. The defects corrected
+
+| ID | Defect | Location in the baseline |
+|---|---|---|
+| A | `save_manifest()` checked `path.exists()` and then called `path.write_text()`. A false result does not cover a dangling symbolic link, `write_text()` may follow a link, and a path created between the check and the open was overwritten. | `save_manifest` |
+| B | `format` and `encryption_policy` were tested for set membership before their type was checked. A JSON array or object raised `TypeError` instead of `ManifestValidationError`. | `BackupManifest.__post_init__`, `_validate_encryption_record` |
+| C | The redactor handled only unquoted `password=` and `sslpassword=` values, and its docstring did not state the limit of the contract. | `redact_text`, `_SECRET_PAIR` |
+
+## 3. Correction A — exclusive manifest creation
+
+`save_manifest()` now does four things in this order:
+
+1. Produces the JSON text with `manifest.to_json()` **before** any file is created, so a
+   serialization error leaves no file behind.
+2. Refuses a symbolic link (`os.path.islink`, which does not follow the link), then an existing
+   directory (`os.path.isdir`), then any other existing path (`os.path.lexists`). A dangling
+   link is caught by the first test.
+3. Creates the file with `os.open(..., O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0o600)` through
+   the small helper `_exclusive_open()`. The exclusive flag makes the creation itself the check,
+   so a path that appears after step 2 raises `FileExistsError` and becomes
+   `DestinationError(... "appeared" ...)`; nothing is opened, truncated or replaced.
+4. Writes the encoded bytes, flushes and calls `os.fsync()`. A write failure removes the file
+   this call created (`_discard_own_partial`) and raises `DestinationError` with the error type
+   only.
+
+The serialization contract is unchanged: sorted keys, two-space indent, a trailing newline and
+UTF-8 bytes written without newline translation. The exception contract is unchanged: every
+refusal is a `DestinationError`, as before.
+
+`_exclusive_open()` exists so a test can interpose a path deterministically between the
+preliminary checks and the creation.
+
+**Limit stated, not hidden.** The exclusive creation is race-free creation of this one file. It
+is not a general filesystem security guarantee: a directory entry created by another account
+inside a parent directory this account does not control is outside what the function can prove.
+The docstring says so.
+
+## 4. Correction B — strict manifest type validation
+
+- `format`: `isinstance(value, str)` is now checked before the membership test, so a list, a
+  dictionary, `None`, an integer or a boolean raises `ManifestValidationError`.
+- `encryption_policy`: the same type test now runs before the `'A'`/`'B'` membership test. `None`
+  still means "no policy recorded" and stays valid; the record coherence rules of §7.3 are
+  unchanged.
+- The other manifest fields were inspected for the same class of defect. `server_version`,
+  `client_version`, `database`, `host`, `label`, `created_at`, `schema_version`, `port`,
+  `artifacts` and the three artifact fields already test the type before they use the value, and
+  booleans are already refused where an integer is required. No further defect was found, so no
+  other field was changed.
+
+No allowed value was removed, no encryption policy was inferred, no default was added, and the
+unresolved encryption decision (§15 items 1 and 2) is untouched.
+
+## 5. Correction C — defined and tested redaction contract
+
+`redact_text()` now handles exactly three shapes, and its docstring lists only these:
+
+| Shape | Example | Result |
+|---|---|---|
+| URI user information | `postgresql://user:secret@host` | `postgresql://***@host` |
+| `password=` pair, unquoted | `password=secret` | `password=***` |
+| `password=` pair, single- or double-quoted (spaces allowed) | `password='two words'` | `password=***` |
+| `sslpassword=` pair, in the same three value forms | `sslpassword="two words"` | `sslpassword=***` |
+
+The two labels are the libpq conninfo fields the design names in §7.2, so no label was invented.
+The key is matched case-insensitively and its original spelling is kept in the output. The
+masking of an unquoted value still ends at whitespace or `;`.
+
+**Limits recorded in the docstring and in a test:** the helper is a display guard, not a secret
+scanner. It does not detect an unlabelled token, an API key, a value carried by an environment
+variable such as `PGPASSWORD`, or any other credential shape, and no claim is made that it
+does. `sanitize_exception()` is unchanged and still removes each supplied secret before the
+generic redaction runs.
+
+## 6. Exit-code contract
+
+§11 was read and compared with the implementation. All ten codes keep their documented meanings,
+`EXIT_CODES` holds exactly ten entries, and the A1a/L1 entry point still fails closed with exit 2
+when a real backup is requested: it contacts no database, starts no subprocess and creates no
+artifact. **No inconsistency with §11 was found, so no exit-code behaviour and no code value was
+changed.**
+
+## 7. Regression tests added
+
+`tests/test_db_backup_cli.py` gained 21 cases (77 collected before this task, 98 now); 19 of
+them pass on this host and 2 of them skip because a symbolic link cannot be created here:
+
+| Area | Cases |
+|---|---|
+| Exclusive creation | new manifest created with the exact serialized bytes and no CRLF; no temporary file left; existing regular file refused and unchanged; existing empty file refused and still empty; existing directory refused; dangling symlink refused without writing through it; symlink to an existing file leaves the target unchanged; a path that appears after the check is refused; the creation passes `O_CREAT | O_EXCL` |
+| Type validation | `format` valid, invalid string, list, dictionary, `None`, integer, boolean; `encryption_policy` valid `A`/`B`, invalid string, list, dictionary, integer, boolean; malformed values arriving through `from_dict` raise `ManifestValidationError`; an absent policy stays valid |
+| Redaction | quoted value with spaces (both quote styles); quoted value with `;` and `=` inside; the three supported spellings; a URI without user information is unchanged; ordinary text is unchanged; the unlabelled-token limitation is stated by a test; the supplied synthetic secret stays hidden |
+
+`test_symlink_refusal_branch_without_a_real_link` covers the refusal branch on a host that cannot
+create a link. It is not evidence about real link behaviour.
+
+## 8. Verification (measured on this host)
+
+Environment: Windows (`os.name == "nt"`), Git Bash, CPython 3.14.7 in the project virtual
+environment `.venv`. No Linux, macOS, POSIX or production filesystem behaviour was tested.
+
+| Step | Command | Result |
+|---|---|---|
+| Compile | `.venv/Scripts/python.exe -m py_compile tools/db_backup.py tests/test_db_backup_cli.py` | exit 0 |
+| Focused tests | `.venv/Scripts/python.exe -m pytest tests/test_db_backup_cli.py -q` | **95 passed, 3 skipped**, exit 0, 1.39 s |
+| Full suite | `.venv/Scripts/python.exe -m pytest -q` | **4558 passed, 46 skipped**, exit 0, 253.53 s |
+
+The three skipped cases are the three symbolic-link cases in the focused file. This host refuses
+symlink creation with `OSError [WinError 1314] A required privilege is not held by the client`.
+**They did not run and are not counted as passed.** The symlink refusals themselves are
+therefore unverified on this host.
+
+Full-suite arithmetic: the committed baseline was 4539 passed and 44 skipped; this task adds 19
+passing cases and 2 skipped symlink cases, which gives 4558 and 46.
+
+## 9. Static safety inspection
+
+- Forbidden-token scan over `tools/db_backup.py` (`pg_dump`, `pg_restore`, `psql`, `psycopg`,
+  `subprocess`, `Popen`, `socket`, `connect(`, `ATTENDANCE_DATABASE_URL`,
+  `ATTENDANCE_TEST_DATABASE_URL`, `.env`, `load_dotenv`): every match is prose inside a
+  docstring or an operator message. No executable statement uses one.
+- Imports: `argparse`, `hashlib`, `json`, `os`, `re`, `sys`, `dataclasses`, `datetime`,
+  `pathlib`, `typing`. No database driver, no subprocess module, no network module.
+- Import side effects: the test `test_import_has_no_side_effects` imports the module in a fresh
+  interpreter and prints `IMPORT_OK A1a L1`; it passed.
+- No `backups/` directory, no `.incomplete-*` directory and no new `manifest.json` exists in the
+  project tree after the run. `tools/db_restore.py` does not exist.
+- No restore code, no encryption code or mechanism selection, no ACL or permission-policy code.
+- The CLI still refuses a real backup at A1a/L1 with exit 2 and a message that names the stage
+  boundary; that refusal is a stage boundary, not an authorization verdict.
+
+## 10. Safety confirmations
+
+- No database connection was made; no PostgreSQL server was contacted.
+- No `pg_dump`, `pg_restore`, `psql` or other subprocess was started.
+- No real credential, DSN, `.env` value, employee record, attendance record or audit record was
+  read. All test values are synthetic.
+- No real backup artifact and no real manifest was created. Every file write in the tests happens
+  in a `pytest` temporary directory the test owns.
+- No restore functionality and no `tools/db_restore.py`.
+- No encryption mechanism was implemented or selected. **R-07 remains OPEN.**
+- No owner decision was changed, no finding was closed, and no implementation acceptance is
+  recorded. Task 06A and this addendum stay pending owner review.
+- The implementation remains **A1a / L1 only**: offline, synthetic-only, no retained artifact.
+
+## 11. Git state
+
+- Working tree at the end of this task: `tools/db_backup.py` and `tests/test_db_backup_cli.py`
+  modified, plus this new report file. Nothing else changed.
+- Staging area: empty. No commit, no push, no amend, no reset, no rebase, no history change.
+- The owner handles every push.
+
+## 12. Proposed design wording — not applied
+
+The design contains no statement about how the manifest file is created, so no statement in it is
+false after this correction. No design edit is needed. If the owner wants the behaviour recorded
+in the design, the exact proposed addition to §7.3, after the "A record is not proof" bullet, is:
+
+> - **Exclusive creation.** The manifest file is created exclusively: an existing file, directory
+>   or symbolic link is refused, and a path that appears after the check is refused rather than
+>   opened. Nothing is truncated, followed or replaced.
+
+This wording is a factual description of the implemented behaviour. It is not applied here,
+because no authorization or status statement in the design needs to change for it.
+
+## 13. Remaining limitations
+
+1. **Symbolic-link refusals are unverified on this host.** The three symlink cases skip because
+   the account cannot create a link (`WinError 1314`). They must be run on a host that can, or
+   with the privilege granted, before a platform claim is made.
+2. **No POSIX verification.** Exclusive creation is expected to behave the same on POSIX, but it
+   was not run there.
+3. **One file, not a directory.** The exclusive creation covers the manifest file only. The
+   publication of a whole backup directory stays a later stage (§7.5.2).
+4. **Redaction is not secret detection.** Unlabelled values, API keys, environment-variable
+   values and arbitrary credential strings are not detected.
+5. **No directory-fsync claim.** The file is flushed and `fsync`ed; durability of the directory
+   entry after a crash is not claimed or tested.
+6. **Manifest write failures** are mapped to `DestinationError` with the error type only. No test
+   forces a real disk-full or permission failure.
+7. **R-07 stays OPEN**, encryption Option A/B stays unresolved, and no L1+ stage is authorized.
+
+## 14. Final task status
+
+**PASS WITH FINDINGS — READY FOR OWNER REVIEW**
+
+The findings are the limitations in §13, of which item 1 (unrun symlink cases) and item 2 (no
+POSIX run) are the ones the owner must weigh. This report does not accept the implementation.
