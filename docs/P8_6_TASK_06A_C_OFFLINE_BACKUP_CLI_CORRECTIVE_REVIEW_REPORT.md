@@ -208,13 +208,16 @@ because no authorization or status statement in the design needs to change for i
    `os.fsync` or `os.fdopen`; no real disk-full or permission failure is forced. After a real
    failure a partial manifest can remain at the destination, and an operator must inspect it
    before doing anything with it.
-7. **R-07 stays OPEN**, encryption Option A/B stays unresolved, and no L1+ stage is authorized.
+7. **R-07 stays OPEN**, encryption Option A/B stays unresolved, and A1a/L1 remains the only
+   authorized stage. All later Track A stages and all Track B stages remain unauthorized.
 8. **No portable identity-safe deletion was found** for the failure path, so no deletion is done
    (§15.2, §15.3). A real concurrent replacement was not exercised; the race is simulated.
 
 ## 14. Task06A-C status
 
-(Corrected after Task 06A-D; the current status is in §15.9.)
+(Corrected after Task 06A-D; the current status is in §15.9. The implementation was verified in
+Task 06A-F, and owner acceptance is still pending after the Task 06A-G correction — see
+`docs/P8_6_TASK_06A_F_FINAL_VERIFICATION_REPORT.md`.)
 
 
 **PASS WITH FINDINGS — READY FOR OWNER REVIEW**
@@ -274,7 +277,8 @@ refers to at cleanup time. The quiet `except OSError: pass` also hid every clean
 `_discard_own_partial()` is **removed**. On a write, flush or `fsync` failure the code now:
 
 1. lets the `with handle:` block close the descriptor (the descriptor-to-stream failure step
-   closes it explicitly, and a second close is ignored);
+   attempts `os.close(descriptor)` and catches `OSError`, so this is a best-effort close and
+   closure is not guaranteed if that close call itself fails);
 2. deletes nothing;
 3. raises `DestinationError` naming only the exception type and stating that a partial manifest
    may remain and is **not** removed, because deleting by pathname could delete a different file
@@ -358,6 +362,11 @@ on the same host; the reason was not investigated and no speed claim is made eit
 ### 15.9 Task06A-D status
 
 **CORRECTIONS IMPLEMENTED AND TESTED OFFLINE — PASS WITH FINDINGS — READY FOR OWNER REVIEW**
+(That was the status at Task 06A-D. **Task 06A-F** then verified the implementation against the
+A1a/L1 scope on 2026-12-10 and recorded those findings. **Owner acceptance is pending:** the
+Task 06A-G correction of 2026-12-11 records that the earlier acceptance wording does not
+establish owner acceptance. See `docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md` and
+`docs/P8_6_TASK_06A_F_FINAL_VERIFICATION_REPORT.md`.)
 
 The findings are §15.7 plus the §13 limitations. No implementation acceptance is recorded, no
 finding is closed in the owner-acceptance ledger, **R-07 stays OPEN**, and A1a/L1 remains the only

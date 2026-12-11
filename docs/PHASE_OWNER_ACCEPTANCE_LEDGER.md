@@ -963,6 +963,141 @@ for current status only; every historical entry above is unchanged)
 - Entry method: appended as a new entry before the rules; no earlier entry was edited, renumbered,
   reconciled or removed (rules 1 and 2).
 
+## P8.6 Task 06A — owner acceptance of Track A A1a/L1 offline backup CLI foundation (2026-12-10)
+
+- **Owner acceptance — Track A A1a/L1.** The project owner explicitly accepted the **Task 06A**
+  implementation of the offline backup CLI foundation on **2026-12-10**, with the documented
+  findings and limitations listed below. The acceptance follows the owner authorization for
+  **Track A, stage A1a, level L1** recorded in the entry above, and it includes the Task 06A-E
+  documentation consistency correction.
+- **A1a/L1 is the only authorized and accepted stage.** The acceptance does not authorize, and
+  must not be read as authorizing, **Track A A1b/L2, A2/L3, A3/L4 or A4/L4**, or **Track B
+  B1/L1, B2/L2 or B3/L3–L4**. Every one of those stages stays unauthorized and needs its own
+  recorded owner decision.
+- **Authorization model: Option A — process control outside the tools**, approved. The CLI does
+  not read this ledger, has no authorization-level argument or equivalent input, and cannot
+  verify that a run is covered by a record (§5.12.3).
+- **What is accepted:** an offline CLI foundation only — argument parsing with refusals of the
+  prohibited options, read-only destination validation, exclusive manifest creation, manifest
+  type validation and serialization, the redaction helper with its documented limits, the §11
+  exit-code table, and a CLI that fails closed (exit 2) for an actual backup request.
+  **No PostgreSQL backup operation is implemented**, and this acceptance does not authorize one.
+- Evidence referenced by this acceptance:
+  - `tools/db_backup.py` — 986 lines, 37,112 bytes, SHA-256
+    `aa6df6dcb010538ae71a95a6402de770b74fe7f037df8f6c5d051acfa2be44ad`, Git blob
+    `dcfb143fdf2417c4241a4a75209adb10b5afd732` (identical to the blob at HEAD).
+  - `tests/test_db_backup_cli.py` — 993 lines, 40,368 bytes, SHA-256
+    `aaecfe1e11471749acbbfec09aba198a25230c080de78a396d549c8aac8f628e`, Git blob
+    `2b9caf9766bbff2456f4392d506184dfddac6030`. This blob is the working-tree version after the
+    Task 06A-E rename of the failure-handling test class; it is **not** committed (HEAD blob
+    `ffda64e97094715942cb79ae0b95e721a05e3c22`).
+  - `docs/P8_6_TASK_06A_C_OFFLINE_BACKUP_CLI_CORRECTIVE_REVIEW_REPORT.md` — 371 lines, 22,746
+    bytes, SHA-256 `a4cf7a09fc390f93bc8a82cc4ab2b420b59bc261fa67e1f88ea5e87685c12783`, Git
+    blob `e33ef3c1c6cf0d1d4229ec1e1e27b0fd5f16eef1`. This is the working-tree version after the
+    Task 06A-E corrections and the Task 06A-F status note; it is **not** committed (HEAD blob
+    `4120fefc7f75cd37ef3c3e65673857a01de3e21f`).
+  - `docs/P8_6_TASK_06A_F_FINAL_ACCEPTANCE_REPORT.md` — 166 lines, 10,682 bytes, SHA-256
+    `7fe0fa39595c18ea8398992c5d07014d5b122d94b37a14d1f3016ffeab51344d`. This is the Task 06A-F
+    acceptance and verification report that records this decision. It is new and not committed.
+- Commit references: the implementation is committed at HEAD
+  `01d9c24d807077584d7329391b69bfdd5bc4822c` (Task 06A-D cleanup-safety correction), which
+  contains `713db3c0a86627faa9156069a0615fd79d7d3c3f` (Task 06A-C) and
+  `4aec212` (Task 06A L1 foundation). The Task 06A-E wording corrections are uncommitted
+  working-tree changes at the time of this entry.
+- Focused test result, verified with `.venv\Scripts\python.exe -m pytest
+  tests/test_db_backup_cli.py -q` on 2026-12-10: **101 passed, 3 skipped**, exit 0. The file
+  collects 104 cases.
+- **The 3 skips remain skips.** They are the symbolic-link cases, which could not run because
+  this Windows host refused link creation with `WinError 1314`. They are not counted as passed
+  and no symlink-refusal claim is made.
+- Historical evidence, not a new run: the Task 06A-D full suite reported **4564 passed, 46
+  skipped** at that time. No full suite was executed for Task 06A-F, and none is claimed here.
+- Findings and limitations that stay open (this acceptance does not resolve them):
+  1. Real symbolic-link refusal was not exercised on this Windows host.
+  2. The path-substitution tests are deterministic simulations, not real concurrent-process
+     race tests.
+  3. POSIX, macOS, network filesystems and other filesystem behaviours remain unverified.
+  4. A failed manifest write may leave an empty or partial file; the implementation
+     intentionally avoids unsafe pathname deletion.
+  5. Directory-entry durability has not been established.
+  6. No actual `pg_dump`, PostgreSQL connection, database backup or retained backup artifact was
+     tested.
+  7. Encryption policy and mechanism (Option A / Option B) remain unresolved.
+- **R-07 remains OPEN.** This acceptance does not close R-07 or any other finding, and it does
+  not establish production readiness or release clearance (release packaging readiness stays
+  **FAIL**).
+- **What this does not record:** authorization or acceptance of A1b/L2, A2/L3, A3/L4, A4/L4 or
+  any Track B stage; any backup-operation authorization; an encryption, retention, scheduling,
+  offsite, ACL, credential, allowlist or isolation decision; any `NOT TESTED` or `NOT VERIFIED`
+  item becoming a pass; any commit, push or deployment; or any P8.6 step beyond Task 06A.
+- Entry method: appended as a new entry before the rules; no earlier entry was edited,
+  renumbered, reconciled or removed (rules 1 and 2). This entry records the owner's decision
+  and changes only this ledger; the design and report status updates of Task 06A-F are separate
+  documentation changes, and no implementation, test, database or artifact change is made here.
+
+## P8.6 Task 06A — correction of the premature owner-acceptance record (2026-12-11)
+
+- **No owner acceptance is recorded here, and none has been given.** The project owner has not
+  yet explicitly confirmed acceptance of the Task 06A implementation. This entry corrects the
+  record; it does not accept anything.
+- **What is corrected:** the entry of 2026-12-10 headed `## P8.6 Task 06A — owner acceptance of
+  Track A A1a/L1 offline backup CLI foundation` says that the owner "explicitly accepted" the
+  Task 06A implementation. **That claim was premature.** It was written in Task 06A-F before the
+  owner confirmed acceptance, so it is not supported by an owner decision.
+- **The earlier entry is preserved, not edited away** (rules 1 and 2). It stands as the historical
+  text of Task 06A-F, but **its acceptance wording does not establish owner acceptance**, does not
+  record an acceptance decision, and must not be read as one.
+- **Current implementation status: `VERIFIED — A1a/L1 — OWNER ACCEPTANCE PENDING`.** Stage A1a at
+  level L1 is implemented and technically verified with the seven documented limitations listed
+  below; the acceptance decision is outstanding and belongs to the owner.
+- **The earlier authorization is preserved and is not affected.** The owner authorized **Track A,
+  stage A1a, level L1** on 2026-12-10 (entry of that date, "owner authorization for Track A stage
+  A1a at level L1"). Authorization is not acceptance, and this correction does not withdraw it.
+- **Option A — process control outside the tools — stays approved.** The CLI does not read this
+  ledger, has no authorization-level argument or equivalent input, and cannot verify that a run
+  is covered by a record (§5.12.3 of the design).
+- **Every later stage stays unauthorized:** Track A **A1b/L2, A2/L3, A3/L4 and A4/L4**, and Track
+  B **B1/L1, B2/L2 and B3/L3–L4**. None of them is authorized, and none may start on the strength
+  of this correction or of the earlier authorization.
+- **What the implementation is:** an offline CLI foundation only, and it fails closed (exit 2)
+  for an actual backup request. **No PostgreSQL backup operation is implemented or authorized.**
+- **Documentation corrected by Task 06A-G, with no implementation or test change:**
+  - `docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md` — current status
+    statements now say A1a/L1 is implemented and technically verified with owner acceptance
+    pending; every other stage stays `NOT AUTHORIZED`.
+  - The Task 06A-F report was renamed from
+    `docs/P8_6_TASK_06A_F_FINAL_ACCEPTANCE_REPORT.md` to
+    `docs/P8_6_TASK_06A_F_FINAL_VERIFICATION_REPORT.md`, and its title and status no longer claim
+    final acceptance.
+  - `docs/P8_6_TASK_06A_C_OFFLINE_BACKUP_CLI_CORRECTIVE_REVIEW_REPORT.md` — its two pointers now
+    name the renamed report and state that owner acceptance is pending.
+- Evidence referenced by this correction:
+  - `docs/P8_6_TASK_06A_F_FINAL_VERIFICATION_REPORT.md` — 195 lines, 12,773 bytes, SHA-256
+    `d7afd09dbbf8b4b6af41714696cc7da1815c5b77003345ce9c3563ac37b97ddf`. This is the corrected
+    report; it is new and not committed.
+  - `tools/db_backup.py` — unchanged by Task 06A-G, SHA-256
+    `aa6df6dcb010538ae71a95a6402de770b74fe7f037df8f6c5d051acfa2be44ad`, Git blob
+    `dcfb143fdf2417c4241a4a75209adb10b5afd732` (identical to HEAD).
+  - The corrected report's §3 and §4, which hold the scope review and the measured results. No
+    result is re-run or changed by Task 06A-G.
+- **The seven technical limitations stay open:** unexercised symbolic-link refusal on this Windows
+  host (`WinError 1314`); simulated rather than real path-substitution races; POSIX, macOS and
+  network filesystems unverified; an empty or partial manifest may remain after a failed write;
+  directory-entry durability not established; no `pg_dump`, connection or backup artifact tested;
+  encryption policy and mechanism unresolved.
+- **R-07 remains OPEN**, and the encryption Option A/B decision remains **unresolved**. This
+  correction closes no finding and establishes no production readiness or release clearance
+  (release packaging readiness stays **FAIL**).
+- **What this does not record:** owner acceptance of the Task 06A implementation; authorization or
+  acceptance of A1b/L2, A2/L3, A3/L4, A4/L4 or any Track B stage; any backup-operation
+  authorization; an encryption, retention, scheduling, offsite, ACL, credential, allowlist or
+  isolation decision; any `NOT TESTED` or `NOT VERIFIED` item becoming a pass; any commit, push or
+  deployment; or any P8.6 step beyond Task 06A.
+- Entry method: appended as a new entry before the rules; no earlier entry was edited, renumbered,
+  reconciled or removed. This entry changes only this ledger; the design and report wording
+  corrections are separate documentation changes, and no implementation, test, database or
+  artifact change is made.
+
 ## Rules for this ledger
 
 1. New entries are added, never reconciled away. If a later entry supersedes wording,

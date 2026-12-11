@@ -709,7 +709,7 @@ def _fail_fsync(_descriptor, *args, **kwargs):
     raise OSError("synthetic fsync failure")
 
 
-class TestFailureCleanup:
+class TestFailureHandlingAvoidsPathnameCleanup:
     def test_write_failure_leaves_the_partial_file_and_says_so(
         self, tmp_path, monkeypatch
     ) -> None:
