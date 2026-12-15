@@ -78,6 +78,8 @@ jobs:
           docker run --rm \
             --entrypoint python \
             -e PYTHONPATH=/workspace \
+            -e PYTHON_DOTENV_DISABLED=1 \
+            -e PYTHONDONTWRITEBYTECODE=1 \
             -v "${GITHUB_WORKSPACE}:/workspace:ro" \
             -w /workspace \
             attendance-backend:local \
