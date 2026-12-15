@@ -75,13 +75,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "${GITHUB_WORKSPACE}/data/logs" "${RUNNER_TEMP}/avs-ci-logs"
+          chmod 0777 "${RUNNER_TEMP}/avs-ci-logs"
           docker run --rm \
             --entrypoint python \
             -e PYTHONPATH=/workspace \
             -e PYTHON_DOTENV_DISABLED=1 \
             -e PYTHONDONTWRITEBYTECODE=1 \
-            -e LOG_DIR=/tmp/avs-ci-logs \
             -v "${GITHUB_WORKSPACE}:/workspace:ro" \
+            -v "${RUNNER_TEMP}/avs-ci-logs:/workspace/data/logs" \
             -w /workspace \
             attendance-backend:local \
             -m pytest -q -p no:cacheprovider
