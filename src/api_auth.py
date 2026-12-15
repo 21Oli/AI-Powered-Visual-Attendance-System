@@ -1,10 +1,10 @@
 """Authentication dependency infrastructure (P5.4.4).
 
 The dependency in this module turns an incoming request into a *server-side*
-:class:`AuthenticatedPrincipal`, or refuses it. It is infrastructure only: no
-route uses it yet, so the eight business endpoints are exactly as unauthenticated
-as they were in P5.4.3. Login, logout, ``/me``, throttling, CSRF, role-based
-authorization and audit logging are later milestones.
+:class:`AuthenticatedPrincipal`, or refuses it. It is used by the authenticated
+business-route permission guards and by the current-user endpoint. Login,
+logout, throttling, CSRF, role-based authorization and audit logging are
+implemented in their respective API modules and dependencies.
 
 Resolution flow
 ---------------
