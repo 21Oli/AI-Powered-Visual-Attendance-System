@@ -234,7 +234,22 @@ jobs:
           docker compose stop --timeout 30
           for service in attendance-backend attendance-db attendance-frontend attendance-caddy; do
             code="$(docker inspect -f '{{.State.ExitCode}}' "$service")"
-            test "$code" = "0"
+            if [[ "$code" == "137" ]]; then
+              echo "::error::$service required SIGKILL; graceful shutdown failed."
+              exit 1
+            fi
+            if [[ "$service" == "attendance-frontend" ]]; then
+              # A Node process terminated by the expected SIGTERM may report 143.
+              # docker compose stop returning also confirms it stopped before its timeout.
+              if [[ "$code" != "0" && "$code" != "143" ]]; then
+                echo "::error::Frontend exited unexpectedly during shutdown (exit code: $code)."
+                exit 1
+              fi
+            elif [[ "$code" != "0" ]]; then
+              echo "::error::$service exited unexpectedly during shutdown (exit code: $code)."
+              exit 1
+            fi
+            echo "$service stopped with accepted exit code $code."
           done
 
       - name: Collect failure diagnostics
