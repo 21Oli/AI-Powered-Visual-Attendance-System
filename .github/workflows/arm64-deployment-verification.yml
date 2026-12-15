@@ -80,6 +80,7 @@ jobs:
             -e PYTHONPATH=/workspace \
             -e PYTHON_DOTENV_DISABLED=1 \
             -e PYTHONDONTWRITEBYTECODE=1 \
+            -e LOG_DIR=/tmp/avs-ci-logs \
             -v "${GITHUB_WORKSPACE}:/workspace:ro" \
             -w /workspace \
             attendance-backend:local \
