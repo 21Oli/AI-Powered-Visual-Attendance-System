@@ -159,7 +159,8 @@ jobs:
             exit 1
           fi
           frontend_networks="$(docker inspect attendance-frontend --format '{{json .NetworkSettings.Networks}}')"
-          if jq -e 'has("avs-ci-'" ${GITHUB_RUN_ID}" "'-'" ${GITHUB_RUN_ATTEMPT}" "'_database-net")' <<<"$frontend_networks" >/dev/null; then
+          database_network_name="${COMPOSE_PROJECT_NAME}_database-net"
+          if jq -e --arg network "$database_network_name" 'has($network)' <<<"$frontend_networks" >/dev/null; then
             echo "::error::Frontend is unexpectedly attached to the isolated database network."
             exit 1
           fi
