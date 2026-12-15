@@ -139,14 +139,30 @@ jobs:
           grep -q '"status"' /tmp/avs-health.json
           curl --silent --show-error --insecure -D /tmp/avs-headers.txt \
             https://localhost:18443/ -o /dev/null
-          grep -qi '^strict-transport-security:' /tmp/avs-headers.txt
-          test -z "$(docker compose port backend 8000)"
-          test -z "$(docker compose port db 5432)"
-          docker network inspect "${COMPOSE_PROJECT_NAME}_database-net" \
-            --format '{{.Internal}}' | grep -qx true
-          docker inspect attendance-frontend \
-            --format '{{json .NetworkSettings.Networks}}' |
-            jq -e 'has("avs-ci-'"${GITHUB_RUN_ID}"'-'"${GITHUB_RUN_ATTEMPT}"'_database-net") | not' >/dev/null
+          if ! grep -qi '^strict-transport-security:' /tmp/avs-headers.txt; then
+            echo "::error::Expected Strict-Transport-Security response header was absent."
+            echo "Response headers received from Caddy:"
+            cat /tmp/avs-headers.txt
+            exit 1
+          fi
+          if [[ -n "$(docker compose port backend 8000)" ]]; then
+            echo "::error::Backend port 8000 is unexpectedly published to the host."
+            exit 1
+          fi
+          if [[ -n "$(docker compose port db 5432)" ]]; then
+            echo "::error::Database port 5432 is unexpectedly published to the host."
+            exit 1
+          fi
+          database_network_internal="$(docker network inspect "${COMPOSE_PROJECT_NAME}_database-net" --format '{{.Internal}}')"
+          if [[ "$database_network_internal" != "true" ]]; then
+            echo "::error::Database network is not marked internal (value: $database_network_internal)."
+            exit 1
+          fi
+          frontend_networks="$(docker inspect attendance-frontend --format '{{json .NetworkSettings.Networks}}')"
+          if jq -e 'has("avs-ci-'" ${GITHUB_RUN_ID}" "'-'" ${GITHUB_RUN_ATTEMPT}" "'_database-net")' <<<"$frontend_networks" >/dev/null; then
+            echo "::error::Frontend is unexpectedly attached to the isolated database network."
+            exit 1
+          fi
 
       - name: Verify database roles and migration ledger
         shell: bash
