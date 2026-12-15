@@ -81,6 +81,26 @@ from src.face_recognition import (
 )
 
 
+def _install_fake_yunet(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Provide a synthetic model prerequisite and detector; never load ONNX."""
+    prereqs = demo_mod._LivePrereq(
+        yunet_available=True,
+        yunet_path=Path("fake-yunet.onnx"),
+        sface_available=False,
+        sface_path=Path("fake-sface.onnx"),
+    )
+    monkeypatch.setattr(demo_mod, "live_prerequisites", lambda **_kw: prereqs)
+
+    class FakeDetector:
+        def load(self) -> None:
+            pass
+
+        def detect(self, _frame: object) -> list[object]:
+            return []
+
+    monkeypatch.setattr(demo_mod, "FaceDetector", FakeDetector)
+
+
 # ---------------------------------------------------------------------------
 # Fixtures & helpers
 # ---------------------------------------------------------------------------
@@ -485,20 +505,40 @@ class TestLiveHeadlessWindow:
         self, settings: AppSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import src.integration_demo as demo_mod
+        import src.camera as camera_mod
 
-        # Real YuNet (present) loads; then the window facade reports the
-        # headless environment through its injected probe.
+        _install_fake_yunet(monkeypatch)
+
+        class FakeCameraService:
+            def __init__(self, _config: object) -> None:
+                pass
+
+            @property
+            def is_open(self) -> bool:
+                return True
+
+            def open(self) -> None:
+                pass
+
+            def release(self) -> None:
+                pass
+
+            def read_frame(self):
+                return False, None
+
+        monkeypatch.setattr(camera_mod, "CameraService", FakeCameraService)
+
+        # The window facade reports the headless environment through its
+        # injected probe after the fake camera has opened successfully.
         monkeypatch.setattr(
             demo_mod, "_cv_window_supported", lambda: False
         )
-        # A real camera may not exist; the headless window failure is
-        # still reached first for a camera-less run because open() raises,
-        # which the mode converts into a resource-safe shutdown.
-        with pytest.raises((DemoHeadlessEnvironmentError, Exception)):
+        with pytest.raises(DemoHeadlessEnvironmentError):
             run_live(
                 settings=settings,
                 config=LiveModeConfig(open_window=True),
                 max_frames=1,
+                eligibility=_EligibilityDouble(),
             )
 
 
@@ -525,12 +565,14 @@ class TestLiveCameraFailure:
 
         import cv2
 
+        _install_fake_yunet(monkeypatch)
         monkeypatch.setattr(cv2, "VideoCapture", lambda index: FailOpenCapture())
         with pytest.raises(CameraOpenError):
             run_live(
                 settings=settings,
                 config=LiveModeConfig(open_window=False),
                 max_frames=1,
+                eligibility=_EligibilityDouble(),
             )
         # The half-opened capture handle was released during cleanup.
         assert released

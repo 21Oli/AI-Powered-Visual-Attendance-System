@@ -13,6 +13,9 @@
     }
 
     header {
+        # Apply response security headers after reverse_proxy has received
+        # and written the upstream response headers.
+        defer
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"

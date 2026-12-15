@@ -43,7 +43,12 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from src.api_auth import AuthenticatedPrincipal, make_session_dependency
+from src.api_auth import (
+    AuthenticatedPrincipal,
+    AuthenticationRequired,
+    make_session_dependency,
+)
+from src.config import SESSION_COOKIE
 from src.session_service import SessionService
 from src.user import Role
 
@@ -88,6 +93,11 @@ def current_principal_dependency(
     """
 
     def resolve_principal(request: Request) -> AuthenticatedPrincipal:
+        # Reject anonymous requests before constructing the database-backed
+        # session service. A presented cookie still follows the normal session
+        # validation path, where storage failures remain sanitized 503s.
+        if not request.cookies.get(SESSION_COOKIE.name):
+            raise AuthenticationRequired()
         return make_session_dependency(get_session_service())(request)
 
     return resolve_principal

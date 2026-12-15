@@ -60,5 +60,6 @@ USER appuser
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
   CMD curl -fsS http://localhost:3000/ > /dev/null || exit 1
 
-# Entrypoint: production server, not the dev server.
-CMD ["npm", "run", "start"]
+# Run Next.js directly as PID 1 so Docker's SIGTERM reaches the server
+# without npm's lifecycle wrapper translating signal termination into exit 1.
+CMD ["./node_modules/.bin/next", "start"]

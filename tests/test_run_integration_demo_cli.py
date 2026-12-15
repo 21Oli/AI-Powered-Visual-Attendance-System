@@ -66,6 +66,13 @@ def _force_full_prereqs(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+class _EligibilityDouble:
+    """In-memory active-status authority for the real run_live wiring test."""
+
+    def active_status(self, employee_ids):
+        return {employee_id: True for employee_id in employee_ids}
+
+
 # ---------------------------------------------------------------------------
 # 1. parse_frame_size — accepted forms
 # ---------------------------------------------------------------------------
@@ -424,6 +431,7 @@ class TestFrameSizePropagation:
                 open_window=False,
             ),
             max_frames=1,
+            eligibility=_EligibilityDouble(),
         )
         assert frames_processed == 0  # the fake camera reports a first-pass stop
 

@@ -78,8 +78,21 @@ def configure_logging(name: str) -> logging.Logger:
 
     logger.setLevel(_resolve_log_level())
     logger.propagate = False
-    for handler in _build_handlers(_resolve_log_dir()):
-        logger.addHandler(handler)
+    try:
+        handlers = _build_handlers(_resolve_log_dir())
+    except OSError:
+        # A read-only or otherwise unavailable log directory must not make
+        # importing a domain service fail. Keep diagnostics available on
+        # stderr and allow the application to continue without file logging.
+        console = logging.StreamHandler(stream=sys.stderr)
+        console.setFormatter(logging.Formatter(_FORMAT, datefmt=_DATE_FORMAT))
+        logger.addHandler(console)
+        logger.warning(
+            "file logging is unavailable; continuing with console logging"
+        )
+    else:
+        for handler in handlers:
+            logger.addHandler(handler)
     return logger
 
 

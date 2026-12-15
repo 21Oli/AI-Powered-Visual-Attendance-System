@@ -243,7 +243,13 @@ def _read_snapshot(
             segment_id=segment_id,
         ) from None
     if stat.S_ISLNK(initial.st_mode) or not stat.S_ISREG(initial.st_mode):
-        raise UnavailableProblem(
+        problem = (
+            IntegrityProblem
+            if not_regular
+            in {ARCHIVE_NOT_REGULAR_FILE, JOURNAL_NOT_REGULAR_FILE}
+            else UnavailableProblem
+        )
+        raise problem(
             not_regular,
             "the expected audit path is not a regular file",
             segment_id=segment_id,
