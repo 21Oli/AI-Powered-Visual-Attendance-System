@@ -81,7 +81,7 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/workspace:ro" \
             -w /workspace \
             attendance-backend:local \
-            -m pytest -q
+            -m pytest -q -p no:cacheprovider
 
       - name: Run frontend regression, lint and type checks
         shell: bash
@@ -130,7 +130,7 @@ jobs:
           curl --fail --silent --show-error --insecure \
             https://localhost:18443/ >/dev/null
           curl --fail --silent --show-error --insecure \
-            https://localhost:18443/api/v1/health >/tmp/avs-health.json
+            https://localhost:18443/api/v1/backend/api/v1/health >/tmp/avs-health.json
           grep -q '"status"' /tmp/avs-health.json
           curl --silent --show-error --insecure -D /tmp/avs-headers.txt \
             https://localhost:18443/ -o /dev/null
@@ -168,7 +168,7 @@ jobs:
               alpine:3.20 sh -ec "test \"\$(cat /volume/.ci-persistence-check)\" = '${GITHUB_RUN_ID}'"
           done
           curl --fail --silent --show-error --insecure \
-            https://localhost:18443/api/v1/health >/dev/null
+            https://localhost:18443/api/v1/backend/api/v1/health >/dev/null
 
       - name: Verify graceful shutdown
         shell: bash
