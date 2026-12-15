@@ -1,0 +1,21 @@
+# Caddy reverse proxy for the Visual Attendance System.
+#
+# Site address comes from DEPLOYMENT_DOMAIN (empty => "localhost", which uses
+# Caddy's local, self-signed certificate and is NOT publicly trusted HTTPS).
+# Set DEPLOYMENT_DOMAIN to a real domain to enable automatic public HTTPS.
+{$DEPLOYMENT_DOMAIN:localhost} {
+    encode gzip zstd
+
+    reverse_proxy frontend:3000 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {host}
+        header_up X-Forwarded-For {remote_host}
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+}

@@ -7,7 +7,7 @@
 #     (frontend/src/lib/server/handler.ts / proxy.ts).
 #   - There is no NEXT_PUBLIC_BACKEND_BASE_URL in this image or config.
 
-FROM node:20.9-bookworm AS build
+FROM node:24.11.0-bookworm AS build
 
 WORKDIR /app
 
@@ -23,7 +23,7 @@ COPY frontend /app
 RUN npm run build
 
 # Production stage.
-FROM node:20.9-bookworm
+FROM node:24.11.0-bookworm
 
 ENV NODE_ENV=production
 

@@ -43,7 +43,7 @@ COPY backend/docker-entrypoint.sh /app/docker-entrypoint.sh
 # Runtime non-root user.
 RUN chmod 0755 /app/docker-entrypoint.sh && \
     useradd --create-home --shell /bin/bash appuser && \
-    mkdir -p /app/data /app/.venv && \
+    mkdir -p /app/data /app/data/attendance /app/data/audit /app/data/embeddings /app/data/logs /app/models /app/.venv && \
     chown -R appuser:appuser /app
 
 # Native runtime libraries for the OpenCV wheel (CP6b-Activation-E).

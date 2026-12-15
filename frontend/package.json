@@ -4,7 +4,7 @@
   "private": true,
   "description": "Phase 4 operator dashboard for the AI-Powered Visual Attendance System.",
   "engines": {
-    "node": ">=20.9.0"
+    "node": ">=24.0.0"
   },
   "scripts": {
     "dev": "next dev",
