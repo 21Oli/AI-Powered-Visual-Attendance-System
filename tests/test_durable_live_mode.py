@@ -41,6 +41,13 @@ from src.integration_demo import LiveModeConfig, run_live, run_smoke
 _EMPLOYEE = "007"  # the exact smoke-fixture employee ID
 
 
+class _EligibilityDouble:
+    """In-memory active-status authority for live-mode wiring tests."""
+
+    def active_status(self, employee_ids):
+        return {employee_id: True for employee_id in employee_ids}
+
+
 def _settings(tmp_path: Path) -> AppSettings:
     return AppSettings(
         data_dir=tmp_path / "data", log_dir=tmp_path / "logs"
@@ -452,6 +459,7 @@ class TestDurableLiveWiring:
             run_live(
                 settings=settings,
                 config=LiveModeConfig(open_window=False, durable=True),
+                eligibility=_EligibilityDouble(),
             )
         assert detector_events == []
         assert camera_events == []
@@ -473,6 +481,7 @@ class TestDurableLiveWiring:
         frames = run_live(
             settings=settings,
             config=LiveModeConfig(open_window=False, durable=True),
+            eligibility=_EligibilityDouble(),
         )
         assert frames == 0
         assert detector_events == ["loaded"]
@@ -505,6 +514,7 @@ class TestDurableLiveWiring:
         frames = run_live(
             settings=settings,
             config=LiveModeConfig(open_window=False),
+            eligibility=_EligibilityDouble(),
         )
         assert frames == 0
         out = capsys.readouterr().out
@@ -626,6 +636,7 @@ class TestP26StartupWiring:
         run_live(
             settings=settings,
             config=LiveModeConfig(open_window=False, durable=True),
+            eligibility=_EligibilityDouble(),
         )
         assert order == ["recovery"]
         # Recovery ran before the detector was loaded and the camera
@@ -685,6 +696,7 @@ class TestP26StartupWiring:
         run_live(
             settings=settings,
             config=LiveModeConfig(open_window=False, durable=True),
+            eligibility=_EligibilityDouble(),
         )
         out = capsys.readouterr().out
         # The established P2-5 wording is preserved; the S4 line names
