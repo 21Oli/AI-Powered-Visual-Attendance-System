@@ -37,36 +37,25 @@ Design rules (unchanged from the foundation step)
   deliberately separate from human ``message`` text. A business check-out
   refusal additionally carries a nested ``reason`` code so a client can
   distinguish "inactive" from "no open session" without parsing prose.
-* **No CORS, no authentication on business routes yet.** Exactly one
-  security-relevant middleware is installed: the P5.4.3 request-ID middleware
-  (:mod:`src.api_request_context`), which only assigns a server-generated UUID
-  and echoes it as ``X-Request-ID``. CP6a-H adds one further, purely
-  observational middleware
-  (:class:`src.api_timing.AuthRequestTimingMiddleware`) that writes one
-  sanitized log line per authentication request and changes no request or
-  response. No CORS, authentication or authorization
-  middleware exists. P5.4.4 added reusable session-cookie utilities
-  (:mod:`src.api_cookies`) and a cookie-only authentication dependency
-  (:mod:`src.api_auth`); P5.4.5 adds ``POST /api/v1/auth/login``
-  (:mod:`src.api_login`) and P5.4.6 ``POST /api/v1/auth/logout``
-  (:mod:`src.api_logout`), both guarded by exact same-origin validation;
-  P5.4.7 adds the read-only, cookie-authenticated
-  ``GET /api/v1/auth/me`` (:mod:`src.api_me`), which needs no Origin check
-  because it changes nothing, and P5.4.9 adds a process-local fixed-window
-  limiter on login (:mod:`src.login_throttle`, 429 + ``Retry-After``).
-  P5.4.10 puts every business route behind the centralized RBAC guard
-  (:mod:`src.authz`): one explicit permission per endpoint, the identity only
-  from the validated ``va_session`` session, ``401`` when unauthenticated and
-  sanitized ``403 PERMISSION_DENIED`` when the role lacks the permission.
-  CP6b-R2 adds the CSRF layer those cookie-authenticated mutations need: the
-  four state-changing business routes (employee create/update/deactivate and
-  attendance checkout) additionally require exactly one trusted ``Origin``
-  whenever the request presents the session cookie, answered as the sanitized
-  ``403 ORIGIN_NOT_ALLOWED`` before any business work; safe ``GET`` routes are
-  unchanged, and the identity/RBAC decision still comes from the session.
-  ``GET /api/v1/health`` stays anonymous, and login/logout/``me`` keep their
-  own contracts — they never carry a business permission. The served inventory
-  is the eight business routes plus login, logout and me.
+* **No CORS middleware; authentication and authorization are dependency-based.**
+  The application installs request-ID middleware and observational authentication
+  timing middleware; neither performs authentication or authorization. Those
+  controls are enforced by FastAPI dependencies: the cookie-only session
+  dependency (:mod:`src.api_auth`) supplies the validated principal, and the
+  centralized RBAC guard (:mod:`src.authz`) protects each business route with
+  an explicit permission. Missing or invalid sessions receive ``401``; an
+  authenticated principal without the required permission receives sanitized
+  ``403 PERMISSION_DENIED``. Login and logout are registered by
+  (:mod:`src.api_login`) and (:mod:`src.api_logout`) with trusted-Origin
+  validation; ``GET /api/v1/auth/me`` (:mod:`src.api_me`) is cookie-authenticated.
+  Login also uses the process-local fixed-window limiter
+  (:mod:`src.login_throttle`, 429 + ``Retry-After``). Cookie-authenticated
+  state-changing business routes additionally require exactly one trusted
+  ``Origin`` before business work, returning sanitized ``403 ORIGIN_NOT_ALLOWED``
+  when the origin is not allowed. ``GET /api/v1/health`` remains anonymous;
+  login, logout and ``me`` retain their own authentication contracts and do not
+  carry business permissions. The served inventory is eight business routes,
+  four Admin-only user-administration routes, and login, logout and me.
   Loopback-only
   binding is a development safety measure, explicitly not a production
   security boundary. Documentation URLs stay disabled.
