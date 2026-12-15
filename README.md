@@ -1,53 +1,113 @@
 # AI-Powered Visual Attendance System
 
-An AI-powered, computer-vision-based attendance system: employees are
-enrolled with multiple face samples, and a live camera pipeline detects
-faces, assesses their quality, recognizes enrolled people against stored
-embeddings, and turns temporally verified recognitions into structured
-attendance events.
+An AI-powered, computer-vision-based attendance system. Employees are enrolled
+with multiple face samples. A live camera pipeline detects faces,
+assesses their quality, recognizes enrolled people against stored embeddings,
+and turns temporally verified recognitions into structured attendance events.
 
-**Status:** **Phase 6 (Docker / deployment) — COMPLETE, ACCEPTED WITH FINDINGS
-(2026-11-27).** Phase 7 (Advanced Liveness + Optimization) is **IN PROGRESS**:
-P7.1 baseline measurement and P7.2 architecture are **accepted with findings**;
-P7.3 implemented the basic-liveness stage and P7.3-R1 remediated its source
-audit; P7.2a threshold-calibration design, P7.4.1 validation plan, P7.4.2
-synthetic contract validation, P7.4.3 in-loop performance/failure-path evidence,
-P7.4.4 findings disposition & readiness gate and P7.4.5 bounded findings
-remediation are **complete**. The liveness stage remains **uncalibrated,
-disabled by default, and unverified on real faces**: calibration readiness,
-controlled real-world validation and production readiness are **NOT MET**, and
-**no optimization exists**.
+The backend is a FastAPI service with session-based authentication, four-role
+authorization and an audit journal. Employee metadata and user accounts live in
+PostgreSQL; attendance events live in an authoritative append-only JSONL
+journal. A Next.js dashboard reaches the backend through a same-origin
+backend-for-frontend (BFF). The application is containerised for a single-host
+deployment.
 
-**Phase 8 (validation and release preparation) is IN PROGRESS.** P8.1
-(full-system integration validation), P8.2 (security and reliability acceptance)
-and P8.3 (clean deployment and recovery validation) are **ACCEPTED — PASS WITH
-FINDINGS (2026-12-02)**. P8.4 (documentation and release preparation):
-P8.4.1 (documentation inventory and audit), P8.4.2 (security-critical
-documentation corrections), P8.4.3 (project status documentation re-baseline),
-P8.4.4 (operations runbook), P8.4.5 (configuration reference and known
-limitations), P8.4.6 (API reference and documentation index) and P8.4.7
-(troubleshooting guide and contributor guidance) are **ACCEPTED — PASS WITH
-FINDINGS (2026-12-07)**. P8.4.8 (final documentation consistency and release
-readiness audit) is **EXECUTION COMPLETE — PENDING OWNER ACCEPTANCE**, and
-**P8.5 final close-out is NOT STARTED**. The newest status block in
-[docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md)
-remains the authoritative record of which checkpoints are accepted; this
-paragraph is checkpoint-dated and does not override it.
+## Current project status
 
-Phase 6 acceptance covers deployment scope only, and Phase 8 validation is
-checkpoint-scoped: the application is **not fully complete or production-ready**.
-Still outstanding: attendance check-in/checkout lifecycle **untested** (no
-check-in route), biometric recognition **unverified** (embedding and model
-storage empty), non-Admin runtime RBAC **untested**, two residual sessions from
-earlier checkpoints, logout replay not verified, liveness calibration
-**INCONCLUSIVE** (stage disabled by default), end-to-end latency and p99
-**INCONCLUSIVE**, and deployment-level CORS/TLS/reverse-proxy behaviour
-**untested**. Test evidence is checkpoint-scoped, not a current suite total: the
-P8.2 run (2026-12-02) executed **2,574 backend tests — 2,569 passed, 5 skipped,
-0 failed, 0 errors** — plus **111 frontend BFF tests, all passing**, across four
-files. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md),
-[docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md)
-and [docs/PHASE6_DOCKER_DEPLOYMENT.md](docs/PHASE6_DOCKER_DEPLOYMENT.md) §17.
+**Snapshot date: 2026-12-15; branch `main`, HEAD `8e868d6`.** Acceptance is
+recorded only in
+[docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md),
+whose newest entry (P8.6 Task 06A correction, 2026-12-11) is the authoritative
+record. A phase or checkpoint not recorded there is not owner-accepted. This
+section reads the ledger and the source at HEAD; it does not record acceptance.
+
+### Phase status
+
+| Scope | Recorded status |
+|---|---|
+| Phase 1 — Computer Vision Core | Implemented; software regression evidence exists. Empirical CV evaluation is BLOCKED on consented labelled data and model artefacts. No Phase 1 acceptance entry is in the ledger. |
+| Phase 2 — Attendance and business rules | Implemented and tested at component level; the end-to-end attendance lifecycle is untested (no check-in route). No Phase 2 acceptance entry is in the ledger. |
+| Phase 3 — PostgreSQL and FastAPI | Implemented; PostgreSQL stores employee metadata and the attendance journal stays authoritative. The Phase 3 checkpoint had eight endpoints; the current API has **15 routes**. No Phase 3 acceptance entry is in the ledger. PostgreSQL-backed serving startup was validated under P8.6 Task 03 on a disposable loopback PostgreSQL 18 instance. |
+| Phase 4 — Web dashboard | Implemented: Next.js dashboard and same-origin BFF. Automated tests exist; the production build was not re-verified in Phase 8 (`NOT VERIFIED` at the P8.5 baseline). No Phase 4 acceptance entry is in the ledger. |
+| Phase 5 — Security, RBAC and audit | **ACCEPTED with disclosed limitations (2026-11-20)**; real-PostgreSQL concurrency verification is BLOCKED. |
+| Phase 6 — Docker and deployment | **ACCEPTED WITH FINDINGS (2026-11-27)**, limitations F1–F7 retained. Covers Phase 6 container-deployment scope only. |
+| Phase 7 — Advanced liveness and optimization | **IN PROGRESS / not accepted** in the ledger. The liveness stage is implemented but uncalibrated, disabled by default and unverified on real faces. Performance findings are dispositioned; end-to-end latency and p99 are INCONCLUSIVE. **No optimization is implemented.** P7.7 recommends closure as PASS WITH FINDINGS; that is a recommendation, not an owner decision. |
+| Phase 8 — Validation and release preparation | **IN PROGRESS**; checkpoint results below. P8.5 is executed and pending owner acceptance. |
+
+### Phase 8 and P8.6 checkpoint status
+
+- **P8.1** (full-system integration), **P8.2** (security and reliability) and
+  **P8.3** (clean deployment and recovery): **ACCEPTED — PASS WITH FINDINGS
+  (2026-12-02)**.
+- **P8.4.1–P8.4.7**: **ACCEPTED — PASS WITH FINDINGS (2026-12-07)**.
+  **P8.4.8** (final documentation consistency audit): **ACCEPTED — PASS WITH
+  FINDINGS (2026-12-08)**.
+- **P8.5 Final Project Acceptance**: report executed 2026-12-08 on baseline
+  `b3dd2cb`; it recommends **ACCEPTED WITH FINDINGS (project scope)**. The
+  **owner decision is PENDING**, so P8.5 is **not accepted**. A recommendation
+  is not an acceptance.
+- **P8.6 Task 01** (CSRF trusted-Origin guard on `POST /users`,
+  `PATCH /users/{user_id}/role`, `POST /users/{user_id}/deactivate`):
+  **ACCEPTED (2026-12-08)**; risk **R-01 CLOSED**.
+- **P8.6 Task 02** (audit archive directory initialization):
+  **ACCEPTED (2026-12-08)**; finding **F-P83-01 CLOSED**.
+- **P8.6 Task 03** (PostgreSQL-backed backend serving startup validation):
+  **ACCEPTED WITH FINDINGS (2026-12-08)**; finding **F-P83-02 CLOSED**.
+- **P8.6 Task 04** (R-07 assessment) and **Task 05** (backup/restore design):
+  assessment and design only. Only the Task 05J documentation correction is
+  accepted; the Task 05 design itself is not accepted.
+- **P8.6 Task 06A** (offline backup CLI foundation, `tools/db_backup.py`,
+  stage A1a/L1): implemented and **technically verified with findings**; **owner
+  acceptance PENDING** (Task 06A-G correction, 2026-12-11). The earlier
+  Task 06A-F acceptance wording does **not** establish acceptance. Stage A1b/L2
+  and every later Track A/Track B stage are **NOT AUTHORIZED**. **R-07 remains
+  OPEN** and the encryption option (A/B) is unresolved. The implemented CLI
+  foundation starts no PostgreSQL backup or restore operation: no PostgreSQL
+  backup execution, PostgreSQL restore tool or `pg_dump` execution exists.
+- **Deployment Task 01** (`tools/db_initialize.py`, the Compose `db-init`
+  service) and **Deployment Task 03** (`Caddyfile`, the Compose `caddy`
+  service) are present in source at HEAD. No acceptance record or validation
+  report for them exists in the ledger; the isolated ARM64 deployment
+  verification (Task 03.1) has not been run.
+
+### Not production-ready
+
+Phase 6 acceptance covers deployment scope only, and Phase 8 acceptance is
+checkpoint-scoped. The application is **not production-ready**, and release
+packaging is **FAIL**. Still outstanding or unverified:
+
+- **Attendance check-in/check-out lifecycle** — untested end to end; no check-in
+  route exists (Phase 6 F4).
+- **Real biometric recognition** — unverified; real-world accuracy is not
+  claimed (Phase 6 F5; Phase 1 empirical evaluation BLOCKED).
+- **Liveness** — uncalibrated, disabled by default, unverified on real faces.
+- **Non-Admin runtime RBAC** — untested; only Admin was exercised at runtime
+  (Phase 6 F6).
+- **Deployment-level CORS/TLS/reverse-proxy behaviour** — not validated. A
+  Caddy reverse-proxy configuration exists in source but has no accepted
+  validation evidence.
+- **Performance** — end-to-end latency and p99 are INCONCLUSIVE.
+- **Backup/recovery** — no PostgreSQL dump/restore tooling (R-07 OPEN);
+  file-level backup/restore is verified only on synthetic data.
+- **Release packaging** — no `LICENSE`, no `SECURITY.md`, build logs at the
+  repository root, no packaging manifest or version tag.
+- Retained earlier findings: two residual sessions (F1), logout replay not
+  verified (F2), authenticated forged-`Origin` not re-tested end to end (F7),
+  POSIX/network-filesystem locking not verified.
+- Open findings register: **DOC-01–DOC-18** and **F-P848-01–F-P848-08** remain
+  OPEN in the ledger (several corrected in text, none closed); **F-P82-03** and
+  **F-P83-05** remain OPEN.
+
+Test evidence is checkpoint-scoped, not a current suite total. Examples: P8.2
+(2026-12-02) executed **2,574 backend tests — 2,569 passed, 5 skipped, 0 failed,
+0 errors** and **111 frontend BFF tests**, all passing; P8.6 Task 03
+(2026-12-08) ran the full backend suite with **4,463 passed, 43 skipped**.
+
+> **Document-status note.** `DEVELOPMENT_STATUS.md` and `CHANGELOG.md` were not
+> updated for every later decision and currently lag the ledger (for example,
+> they do not record the P8.6 Task 01–03 acceptances or the P8.6 Task 06A work).
+> The ledger is authoritative; this README follows it. See
+> [docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md).
 
 **Phase 1 record.** Phase 1 (Computer Vision Core) — Steps 10 (face
 recognition), 11 (temporal / multi-frame verification), 12
@@ -76,7 +136,35 @@ Camera → Face Detection → Face Quality → Recognition → Confidence
 ```
 
 A face being recognized does **not** automatically mean attendance should
-be recorded. See [ARCHITECTURE.md](ARCHITECTURE.md).
+be recorded. See [ARCHITECTURE.md](ARCHITECTURE.md) (note: its decision log
+stops at Phase 5 P5.6 — open finding DOC-12; current behaviour is documented
+in the API, configuration and operations documents linked below).
+
+## Architecture at a glance
+
+- **Computer vision** — separate modules for detection, quality, enrollment,
+  embeddings, recognition, temporal verification and unknown-face handling
+  (`src/face_detection.py`, `src/quality.py`, `src/enrollment.py`,
+  `src/face_embedding.py`, `src/face_recognition.py`,
+  `src/temporal_verification.py`, `src/unknown_face_handler.py`).
+- **Attendance decisions and journal** — `src/attendance.py`,
+  `src/eligibility.py` and `src/attendance_store.py`; accepted events are
+  appended to the JSONL attendance journal, which remains the sole
+  authoritative attendance record.
+- **FastAPI backend** — 15 routes under `/api/v1`; the route layer delegates to
+  `src/api_service.py` and `src/user_service.py`. Session authentication,
+  four-role authorization and trusted-Origin checks live in `src/authz.py`,
+  `src/session_service.py` and `src/origin.py`.
+- **PostgreSQL** — stores employee metadata, user accounts and sessions. It is
+  not the attendance store.
+- **Audit journal** — a separate append-only, hash-chained journal
+  (`src/audit_writer.py`, `src/audit_manifest*.py`, `src/audit_rotation.py`)
+  with read-only verification and rotation tooling.
+- **Frontend BFF** — the Next.js dashboard calls the backend only through its
+  same-origin server-side proxy (`/api/v1/backend/...`, `/api/v1/auth/...`),
+  which applies an 11-rule method/path allowlist
+  (`frontend/src/lib/server/proxy.ts`). The four `/api/v1/users*` routes are not
+  proxied.
 
 ## Repository layout
 
@@ -95,9 +183,45 @@ docs/         Supplementary documentation
 > **`src/` = reusable production code.** Stable logic graduates from
 > notebooks into `src/`.
 
+## Technology stack
+
+Versions are taken from `requirements.txt`, `frontend/package.json`,
+`docker-compose.yml` and `backend/Dockerfile` / `frontend/Dockerfile`.
+
+| Area | Technologies in current use |
+|---|---|
+| Backend | Python 3.14; FastAPI 0.162.0; Uvicorn 0.54.0; psycopg 3.3.6 (`binary`); NumPy 2.5.3; OpenCV 5.0.0.93 (YuNet detection, SFace recognition); argon2-cffi 25.1.0; python-dotenv 1.2.3; pytest 9.1.1 |
+| Database | PostgreSQL 16 (`postgres:16-bookworm` in Compose); forward-only migrations `migrations/V001__employee.sql` and `V002__security.sql` |
+| Frontend | Node.js >= 24 (per `frontend/package.json`); Next.js 16.4.6; React 19.3.1; TypeScript 5.9.3; Vitest 5.1.0; ESLint 10.14.0 |
+| Containers | Docker Compose; Caddy 2.8.4 Alpine reverse proxy; backend and frontend Dockerfiles |
+
+No other AI runtime is pinned. The stale header comment in `requirements.txt`
+still names `mediapipe`, `insightface` and `onnxruntime`; none is a dependency
+(open finding DOC-06).
+
+## Capabilities and evidence status
+
+Labels: **Implemented** (present in source), **Automated-test verified** (test
+evidence exists), **Runtime/checkpoint verified** (exercised in an accepted
+checkpoint), **Not yet verified**.
+
+| Capability | Implemented | Automated-test verified | Runtime/checkpoint verified | Not yet verified |
+|---|---|---|---|---|
+| Face detection, quality, enrollment, embeddings, temporal verification, unknown-face handling | Yes | Yes (offline, synthetic) | Phase 1 smoke path; Phase 6 container started with empty model/embedding storage | Real-camera accuracy and real-model inference; empirical CV evaluation BLOCKED |
+| Attendance engine, eligibility and JSONL journal | Yes | Yes (offline/synthetic) | Durable smoke with injected camera/detector doubles; read-only attendance read in Phase 6 | Full check-in/check-out lifecycle through the API (no check-in route); supervised real-camera `--live --durable` run |
+| Authentication, sessions, four-role authorization, trusted Origin | Yes | Yes (offline ASGI; CSRF cases for all three user-admin mutations) | Admin login/logout/`/me`, employee and attendance flows through the BFF in Phase 6 CP6b | Non-Admin roles at runtime (F6); logout replay (F2); authenticated forged-Origin end to end (F7) |
+| PostgreSQL metadata, migrations, startup schema gate | Yes | Yes (offline + guarded Tier-2 harness) | Disposable loopback PostgreSQL 18: V001/V002 applied, health 200, protected 401, startup refusals (P8.6 Task 03) | Production deployment; Tier-2 real-database concurrency BLOCKED since Phase 5 |
+| Audit journal, hash chain, rotation and archive | Yes | Yes (including fresh-install archive initialization) | Read-only chain verification in Phase 6 CP6b and P8.3 synthetic checks | POSIX/network-filesystem behaviour; concurrent initialization stress test |
+| Next.js dashboard and BFF | Yes | Yes (P8.1 641 tests across 42 files; P8.2 111 BFF tests) | Phase 6 containerised UI and BFF flows | Production build re-run in Phase 8; browser end-to-end flow against a live PostgreSQL-backed server |
+| Backup and recovery | File-level file copy; backup CLI foundation only | Offline synthetic tests for the CLI foundation | P8.3 file-level backup/restore: 16/16 synthetic recovery checks | PostgreSQL dump/restore tooling (R-07 OPEN); real backup artifact |
+| Container deployment | Compose topology with Caddy, frontend, backend, `db-init`, db | Compose static validation (earlier Phase 6) | Phase 6 three-container runtime checkpoint | Current Caddy + `db-init` topology; deployment-level CORS/TLS/reverse proxy; ARM64 isolated deployment check |
+
+Synthetic tests do not establish real-world biometric accuracy.
+
 ## Setup
 
-Prerequisites: Python 3.14 (Windows x64 was used during development).
+Prerequisites: Python 3.14 (Windows x64 was used during development). The
+dashboard needs Node.js >= 24; container runs need Docker and Docker Compose.
 
 ```bash
 # 1. Create and activate the virtual environment
@@ -323,10 +447,16 @@ route consumes it today.
   registrable domain), not per origin or port, so on its own it does not
   separate two origins of the same site; there is still **no CSRF token**,
   double-submit cookie or equivalent control anywhere in the API, and a request
-  that presents no `Origin` at all is decided by authentication alone; and the
-  dashboard BFF does not proxy the user-administration routes, so the guard
-  protects direct callers of the API origin rather than a current dashboard
-  flow (the BFF allowlist constrains the dashboard, not the backend).
+  that presents neither a session cookie nor an `Origin` is decided by
+  authentication alone (a cookie-authenticated state-changing request with no
+  `Origin` is refused `403 ORIGIN_NOT_ALLOWED`); and the dashboard BFF does not
+  proxy the user-administration routes, so the guard protects direct callers of
+  the API origin rather than a current dashboard flow (the BFF allowlist
+  constrains the dashboard, not the backend).
+  The guard on the three user-administration mutations was added in
+  **P8.6 Task 01, accepted 2026-12-08 (R-01 CLOSED)**. That evidence is offline
+  ASGI only; the end-to-end authenticated forged-`Origin` case (Phase 6 F7)
+  remains outstanding.
 - **Login throttling** — after 5 failed attempts for the same normalized
   username inside a 15-minute window, further attempts answer
   `429 LOGIN_RATE_LIMITED`; the counter expires with the window (no permanent
@@ -585,9 +715,11 @@ python tools/export_employee_metadata.py --allow-partial    # valid records only
 | 5 | migration refused or failed (file, checksum, integrity, gap, missing script, application) |
 | 6 | run completed but lock cleanup failed (outcome unconfirmed) |
 
-No migration has been executed against an application database in this
-project's history. The executor's live verification is read/lock-only
-against the dedicated test database (DB_DESIGN.md §3.4, §3.7, §11.7).
+No migration has been executed against a persistent application or production
+database in this project's history. Migration `apply` evidence exists only for
+a disposable, loopback-only PostgreSQL 18 instance (P8.6 Task 03, accepted
+2026-12-08); the executor's other live verification is read/lock-only against
+the dedicated test database (DB_DESIGN.md §3.4, §3.7, §11.7).
 
 ## Attendance event storage
 
@@ -722,25 +854,42 @@ executed by the project):
    reviewed migration/recovery procedure; the repository does not ship
    a conversion or downgrade tool.
 
-## Container deployment (Phase 6)
+## Container deployment
 
-Production-oriented container definitions live in `backend/Dockerfile`,
-`frontend/Dockerfile` and `docker-compose.yml`;
-`docs/PHASE6_DOCKER_DEPLOYMENT.md` documents the topology, persistent volumes,
-environment variables, migration procedure and backup/rollback practice.
+Container definitions live in `backend/Dockerfile`, `frontend/Dockerfile`,
+`Caddyfile` and `docker-compose.yml`;
+[docs/PHASE6_DOCKER_DEPLOYMENT.md](docs/PHASE6_DOCKER_DEPLOYMENT.md) documents the
+Phase 6 topology, persistent volumes, environment variables, migration procedure
+and backup/rollback practice.
 
-`docker compose config` validates: the Compose backend binds `0.0.0.0` under the
-explicit, default-off `ATTENDANCE_ALLOW_NON_LOOPBACK_BIND` opt-in and publishes no
-host port, so the frontend container can reach it over the private network.
-Outside Compose the API stays loopback-only. The container path was subsequently
-built, started and validated live in the CP6b activation checkpoints (three healthy
-containers, zero restarts); `docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md` records the
-offline review and `docs/PHASE6_DOCKER_DEPLOYMENT.md` §13.3 the runtime validation.
-Phase 6 is **complete and accepted with findings** (2026-11-27,
-[docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md));
-Phase 7 is **in progress** (the liveness stage is uncalibrated and disabled by
-default), Phase 8 checkpoints P8.1–P8.3 are **accepted with findings**
-(2026-12-02), and P8.4 documentation is in progress.
+The current `docker-compose.yml` defines:
+
+- `caddy` (`caddy:2.8.4-alpine`) — the only service that publishes host ports
+  (`CADDY_HTTP_PORT` / `CADDY_HTTPS_PORT`); reverse-proxies to `frontend:3000`,
+  sets security headers, and uses `localhost` with a local self-signed
+  certificate when `DEPLOYMENT_DOMAIN` is empty;
+- `frontend` — Next.js production server and same-origin BFF, on `frontend-net`;
+- `db-init` — one-shot, idempotent `tools/db_initialize.py` that creates the
+  migration and application roles, applies the existing migrations with the
+  migration role, and grants the application role its privileges;
+- `backend` — FastAPI service on `frontend-net` and the internal `database-net`;
+  it publishes no host port;
+- `db` — PostgreSQL 16 on the internal `database-net`.
+
+Only `caddy` publishes to the host. The Compose backend binds `0.0.0.0` inside
+its container under the explicit, default-off
+`ATTENDANCE_ALLOW_NON_LOOPBACK_BIND` opt-in; outside Compose the API stays
+loopback-only.
+
+Status: the Phase 6 container path was built, started and validated live in the
+CP6b activation checkpoints (three healthy containers, zero restarts) and is
+**complete and accepted with findings (2026-11-27)**;
+[docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md](docs/P6_DEPLOYMENT_ACCEPTANCE_EVIDENCE.md)
+records the offline review and `docs/PHASE6_DOCKER_DEPLOYMENT.md` §13.3 the
+runtime validation. The `caddy` and `db-init` services come from Deployment
+Task 01 and Deployment Task 03 and have **no acceptance record or validation
+evidence** in the ledger. Deployment-level CORS, TLS and reverse-proxy
+behaviour are **not verified**.
 
 Copy `.env.example` to `.env` and replace every `CHANGE_ME`; never commit `.env`.
 
@@ -761,7 +910,10 @@ only keys actually consumed by the implemented code are listed there.
 ## Documentation
 
 - [docs/README.md](docs/README.md) — documentation index (current guidance, evidence,
-  historical records and limitations).
+  historical records and limitations). Note: the index has not yet been updated
+  for the P8.5 and P8.6 reports; those are linked below.
+- [docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md) —
+  authoritative owner acceptance records and the findings retained with each one.
 - [docs/API_REFERENCE.md](docs/API_REFERENCE.md) — the backend HTTP contract as
   implemented: routes, authentication, authorization, payloads and error codes.
 - [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md) — install, start/stop,
@@ -776,8 +928,42 @@ only keys actually consumed by the implemented code are listed there.
   prerequisites, setup for Bash, PowerShell and cmd, test/lint/typecheck/build
   commands, security and privacy invariants, documentation duties and the
   owner-controlled Git workflow.
-- [docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md](docs/PHASE_OWNER_ACCEPTANCE_LEDGER.md) —
-  owner acceptance records and the findings retained with each one.
+- [frontend/README.md](frontend/README.md) — dashboard setup, same-origin BFF,
+  allowlist and role-aware UI notes.
+- [docs/PHASE6_DOCKER_DEPLOYMENT.md](docs/PHASE6_DOCKER_DEPLOYMENT.md) — container
+  topology and Phase 6 runtime validation record.
+- [docs/YUNET_MODEL.md](docs/YUNET_MODEL.md) — face-detection model provenance,
+  verification and usage.
+- [reports/phase1_evaluation.md](reports/phase1_evaluation.md) — Phase 1
+  evaluation record (empirical CV evaluation BLOCKED).
+
+### Phase 8 and P8.6 reports
+
+- [docs/P8_5_FINAL_PROJECT_ACCEPTANCE_REPORT.md](docs/P8_5_FINAL_PROJECT_ACCEPTANCE_REPORT.md)
+  — final project acceptance report (executed 2026-12-08; owner decision PENDING).
+- [docs/P8_6_TASK_01_CSRF_REMEDIATION_REPORT.md](docs/P8_6_TASK_01_CSRF_REMEDIATION_REPORT.md)
+  — CSRF trusted-Origin guard on user administration (R-01; accepted, closed).
+- [docs/P8_6_TASK_02_AUDIT_ARCHIVE_REMEDIATION_REPORT.md](docs/P8_6_TASK_02_AUDIT_ARCHIVE_REMEDIATION_REPORT.md)
+  — audit archive directory initialization (F-P83-01; accepted, closed).
+- [docs/P8_6_TASK_03_POSTGRESQL_SERVING_VALIDATION_REPORT.md](docs/P8_6_TASK_03_POSTGRESQL_SERVING_VALIDATION_REPORT.md)
+  — PostgreSQL-backed serving startup validation (F-P83-02; accepted, closed).
+- [docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.md](docs/P8_6_TASK_04_POSTGRESQL_BACKUP_RESTORE_ASSESSMENT_REPORT.md)
+  — R-07 backup/restore assessment (assessment only).
+- [docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md](docs/P8_6_TASK_05_POSTGRESQL_BACKUP_RESTORE_REQUIREMENTS_AND_DESIGN.md)
+  — backup/restore requirements and design (design not accepted; R-07 OPEN).
+  Review and correction reports:
+  [P8_6_TASK_05K](docs/P8_6_TASK_05K_FINAL_REQUIREMENTS_AND_DESIGN_REVIEW_REPORT.md),
+  [P8_6_TASK_05L](docs/P8_6_TASK_05L_CONSOLIDATED_DESIGN_REVIEW_CORRECTIONS_REPORT.md).
+- [docs/P8_6_TASK_06_POSTGRESQL_BACKUP_IMPLEMENTATION_READINESS_REPORT.md](docs/P8_6_TASK_06_POSTGRESQL_BACKUP_IMPLEMENTATION_READINESS_REPORT.md)
+  — initial implementation readiness report (gate failed at that time).
+- [docs/P8_6_TASK_06A_C_OFFLINE_BACKUP_CLI_CORRECTIVE_REVIEW_REPORT.md](docs/P8_6_TASK_06A_C_OFFLINE_BACKUP_CLI_CORRECTIVE_REVIEW_REPORT.md)
+  — corrective review of the offline backup CLI foundation.
+- [docs/P8_6_TASK_06A_F_FINAL_VERIFICATION_REPORT.md](docs/P8_6_TASK_06A_F_FINAL_VERIFICATION_REPORT.md)
+  — technical verification of A1a/L1 (acceptance PENDING after Task 06A-G).
+- [docs/P8_6_TASK_06B_A1B_L2_READINESS_ASSESSMENT_REPORT.md](docs/P8_6_TASK_06B_A1B_L2_READINESS_ASSESSMENT_REPORT.md)
+  — A1b/L2 readiness assessment (not ready; owner decisions required).
+- [docs/P8_6_TASK_06C_A1B_L2_OWNER_DECISION_PACKET.md](docs/P8_6_TASK_06C_A1B_L2_OWNER_DECISION_PACKET.md)
+  — A1b/L2 owner decision packet (no decision recorded).
 
 ## Git policy
 
