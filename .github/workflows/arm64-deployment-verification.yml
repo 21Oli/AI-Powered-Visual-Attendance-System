@@ -145,14 +145,21 @@ jobs:
             cat /tmp/avs-headers.txt
             exit 1
           fi
-          if [[ -n "$(docker compose port backend 8000)" ]]; then
+          backend_port_bindings="$(docker inspect attendance-backend --format '{{json .HostConfig.PortBindings}}')"
+          if jq -e '."8000/tcp" // [] | length > 0' <<<"$backend_port_bindings" >/dev/null; then
             echo "::error::Backend port 8000 is unexpectedly published to the host."
+            echo "Backend host port bindings: $backend_port_bindings"
             exit 1
           fi
-          if [[ -n "$(docker compose port db 5432)" ]]; then
+          echo "Backend port 8000 is not published to the host."
+
+          database_port_bindings="$(docker inspect attendance-db --format '{{json .HostConfig.PortBindings}}')"
+          if jq -e '."5432/tcp" // [] | length > 0' <<<"$database_port_bindings" >/dev/null; then
             echo "::error::Database port 5432 is unexpectedly published to the host."
+            echo "Database host port bindings: $database_port_bindings"
             exit 1
           fi
+          echo "Database port 5432 is not published to the host."
           database_network_internal="$(docker network inspect "${COMPOSE_PROJECT_NAME}_database-net" --format '{{.Internal}}')"
           if [[ "$database_network_internal" != "true" ]]; then
             echo "::error::Database network is not marked internal (value: $database_network_internal)."
