@@ -1,4 +1,4 @@
-"""Phase 3 Step 40 — API service layer for the eight-endpoint contract.
+"""API service layer for the current HTTP contract.
 
 This module holds the composition the FastAPI routes must **not** contain:
 the route functions in :mod:`src.api` translate HTTP to a service call and a
@@ -20,14 +20,17 @@ What this module is allowed to decide (and nothing more)
   validation, torn-tail reporting and typed corruption errors apply unchanged.
   A corrupt or unreadable journal is **never** repaired, rewritten, or
   presented as an empty history.
-* **Checkout** — see the explicit note below.
+* **Attendance mutations (check-in and check-out)** — see the explicit note
+  below.
 
-Checkout: operator-authorized append, never a fabricated verification
---------------------------------------------------------------------
+Attendance check-in and check-out: operator-authorized append, never a fabricated verification
+---------------------------------------------------------------------------------------------
 
-The checkout endpoint is an **operator action**, recorded through the approved
-**additive engine path**: :meth:`src.attendance.AttendanceEngine.operator_checkout`,
-which requires an explicit :class:`src.attendance.OperatorAuthorization`. The
+Both attendance mutation endpoints are **operator actions**, recorded through
+the approved **additive engine paths**:
+:meth:`src.attendance.AttendanceEngine.operator_checkin` and
+:meth:`src.attendance.AttendanceEngine.operator_checkout`, each of which
+requires an explicit :class:`src.attendance.OperatorAuthorization`. The
 camera-authorized ``engine.update`` path is untouched and still requires a
 ``VERIFIED`` :class:`src.temporal_verification.TemporalVerificationResult`.
 
@@ -38,30 +41,35 @@ camera-authorized ``engine.update`` path is untouched and still requires a
   biometric source, and the engine answers ``AUTHORIZATION_REQUIRED`` when no
   valid authorization is supplied.
 * **The rules live in the engine, not here.** The engine applies the shared
-  active gate, the open-session adjudication and the independent
-  ``check_out_cooldown_seconds`` window, using the same code as the biometric
-  path. This module only (a) resolves the employee (404 is an API concern),
-  (b) loads the journal once through the store's validated ``load_events`` and
-  folds it with :func:`src.attendance_recovery.fold_latest_events`, (c) rebuilds
-  the engine's bounded session and check-out anchors from that fold with
-  ``restore_open_session`` / ``restore_check_out_anchor`` so a per-request
-  engine instance still honours the cooldown, and (d) maps the engine's stable
-  ``reason_code`` onto the API's business-refusal codes.
-* **Durable append is the success boundary.** The accepted ``CHECK_OUT`` is
-  appended through the existing store, whose ``fsync`` makes it durable, and
-  the event is returned only after that append returned. A refusal appends
-  nothing.
+  active gate, the open-session rules and the independent cooldown windows,
+  using the same policy code as the biometric path. Check-in refuses an
+  existing open session (``OPEN_SESSION_EXISTS``) and enforces
+  ``check_in_cooldown_seconds``; check-out requires an open session
+  (``NO_OPEN_SESSION``) and enforces ``check_out_cooldown_seconds``. This
+  module only (a) resolves the employee (404 is an API concern), (b) loads the
+  journal once through the store's validated ``load_events`` and folds it with
+  :func:`src.attendance_recovery.fold_latest_events`, (c) rebuilds the engine's
+  bounded state from that fold with ``restore_open_session``,
+  ``restore_check_out_anchor`` and ``restore_suppression_anchor`` so a
+  per-request engine instance still honours session and cooldown state, and
+  (d) maps the engine's stable ``reason_code`` onto the API's business-refusal
+  codes.
+* **Durable append is the success boundary.** The accepted ``CHECK_IN`` or
+  ``CHECK_OUT`` is appended through the existing store, whose ``fsync`` makes
+  it durable, and the event is returned only after that append returned. A
+  refusal appends nothing.
 
 Concurrency (process-local serialization, documented)
 ----------------------------------------------------
 
 The journal load, the policy decision and the durable append are one **logical**
-operation, but they are three separate calls, so two overlapping check-out
-requests could otherwise both observe the same open session and both append.
-``checkout`` therefore runs that sequence inside a module-level
-``threading.Lock`` (``_CHECKOUT_CRITICAL_SECTION``): the second request re-reads
-the journal after the first append and is then refused by the engine
-(``NO_OPEN_SESSION`` or ``CHECKOUT_COOLDOWN``) with nothing appended.
+operation, but they are three separate calls, so two overlapping attendance
+requests could otherwise observe the same state and both append.
+``checkout`` and ``checkin`` therefore run that sequence inside one shared
+module-level ``threading.Lock`` (``_ATTENDANCE_MUTATION_LOCK``): a second
+request re-reads the journal after the first append and is then refused by the
+engine (for example ``NO_OPEN_SESSION``, ``CHECKOUT_COOLDOWN``,
+``OPEN_SESSION_EXISTS`` or ``CHECKIN_COOLDOWN``) with nothing appended.
 
 Scope, stated honestly: this is **process-local**. The API is a single process
 by contract (Windows single-process startup guard), so it closes the reachable
@@ -77,8 +85,9 @@ Error taxonomy
 --------------
 
 The service raises only what the existing components raise plus
-:class:`CheckoutRejected` for a **business** refusal (inactive employee, no open
-session). Availability and corruption errors propagate unchanged so the route
+:class:`CheckinRejected` and :class:`CheckoutRejected` for a **business**
+refusal (unknown or inactive employee, open session already exists or no open
+session, cooldown). Availability and corruption errors propagate unchanged so the route
 layer can map them to their distinct documented statuses; nothing here catches
 broadly, retries, or repairs.
 """
@@ -93,9 +102,11 @@ from datetime import UTC, datetime
 from typing import Final
 
 from src.attendance import (
+    REASON_CHECKIN_COOLDOWN,
     REASON_CHECKOUT_COOLDOWN,
     REASON_INACTIVE_EMPLOYEE,
     REASON_NO_OPEN_SESSION,
+    REASON_OPEN_SESSION_EXISTS,
     AttendanceDecisionStatus,
     AttendanceEngine,
     AttendanceEvent,
@@ -109,12 +120,18 @@ from src.employee import Employee
 from src.employee_repository import EmployeeRepository
 
 __all__ = [
+    "CHECKIN_COOLDOWN",
+    "CHECKIN_EMPLOYEE_INACTIVE",
+    "CHECKIN_NO_EMPLOYEE",
+    "CHECKIN_OPEN_SESSION_EXISTS",
     "CHECKOUT_COOLDOWN",
     "CHECKOUT_EMPLOYEE_INACTIVE",
     "CHECKOUT_NO_OPEN_SESSION",
     "CHECKOUT_NO_EMPLOYEE",
+    "OPERATOR_CHECKIN_AUTHORIZATION",
     "OPERATOR_CHECKOUT_AUTHORIZATION",
     "AttendanceQueryService",
+    "CheckinRejected",
     "CheckoutRejected",
     "EmployeeQueryService",
     "EmployeePage",
@@ -129,14 +146,20 @@ __all__ = [
 CHECKOUT_NO_EMPLOYEE: Final[str] = "EMPLOYEE_NOT_FOUND"
 #: The employee exists but is deactivated (409).
 CHECKOUT_EMPLOYEE_INACTIVE: Final[str] = "EMPLOYEE_INACTIVE"
+CHECKIN_NO_EMPLOYEE: Final[str] = "EMPLOYEE_NOT_FOUND"
+CHECKIN_EMPLOYEE_INACTIVE: Final[str] = "EMPLOYEE_INACTIVE"
 #: The journal shows no open session for this employee (409).
 CHECKOUT_NO_OPEN_SESSION: Final[str] = "NO_OPEN_SESSION"
 #: The engine's ``check_out_cooldown_seconds`` window still applies (409).
 CHECKOUT_COOLDOWN: Final[str] = "CHECKOUT_COOLDOWN"
+#: The employee already holds an open session (operator check-in, 409).
+CHECKIN_OPEN_SESSION_EXISTS: Final[str] = "OPEN_SESSION_EXISTS"
+#: The engine's ``check_in_cooldown_seconds`` window still applies (409).
+CHECKIN_COOLDOWN: Final[str] = "CHECKIN_COOLDOWN"
 
-#: The operator identity recorded for API-originated check-outs. This names the
-#: **caller**, never an employee, and the engine refuses to label it as
-#: biometric verification.
+#: The operator identity recorded for API-originated attendance mutations. This
+#: names the **caller**, never an employee, and the engine refuses to label it
+#: as biometric verification.
 OPERATOR_CHECKOUT_AUTHORITY: Final[str] = "attendance_api"
 
 #: The one authorizing object the API supplies. Built at import time (pure
@@ -144,31 +167,42 @@ OPERATOR_CHECKOUT_AUTHORITY: Final[str] = "attendance_api"
 OPERATOR_CHECKOUT_AUTHORIZATION: Final[OperatorAuthorization] = OperatorAuthorization(
     operator=OPERATOR_CHECKOUT_AUTHORITY
 )
+OPERATOR_CHECKIN_AUTHORIZATION: Final[OperatorAuthorization] = OperatorAuthorization(
+    operator=OPERATOR_CHECKOUT_AUTHORITY
+)
 
-#: Serializes the check-out critical section (journal read → decision → durable
-#: append) inside this process.
+#: Serializes the attendance mutation critical section (journal read → decision
+#: → durable append) for both operator check-in and operator check-out inside
+#: this process.
 #:
 #: Why it exists: the journal load and the append are two operations, so without
-#: this lock two concurrent check-out requests could both observe the same open
-#: session and both append a ``CHECK_OUT``. Starlette runs synchronous endpoints
-#: in a thread pool, so that overlap is reachable in one server process with no
-#: second process involved. The lock is deliberately minimal — it covers only
-#: this phase's operator check-out, adds no dependency, changes no journal byte
-#: and weakens no validation — and its scope is stated honestly below.
+#: this lock two concurrent attendance requests could both observe the same
+#: state and both append. Starlette runs synchronous endpoints in a thread pool,
+#: so that overlap is reachable in one server process with no second process
+#: involved. The lock is deliberately minimal — it covers only these operator
+#: mutations, adds no dependency, changes no journal byte and weakens no
+#: validation — and its scope is stated honestly below.
 #:
 #: Scope (documented, never overclaimed): **process-local**. It does not
-#: serialize other processes, and the store keeps its documented cross-process
-#: disclaimer and its no-locking policy. The deployment is a single API process
-#: by contract (the Windows single-process startup guard), so this is the whole
-#: in-process race; a multi-process deployment would need a store-level lock and
-#: is out of scope here.
-_CHECKOUT_CRITICAL_SECTION: Final[threading.Lock] = threading.Lock()
+#: serialize other processes (for example a live camera/demo process), and the
+#: store keeps its documented cross-process disclaimer and its no-locking
+#: policy. The deployment is a single API process by contract (the Windows
+#: single-process startup guard), so this is the whole in-process race; a
+#: multi-process deployment would need a store-level lock and is out of scope
+#: here.
+_ATTENDANCE_MUTATION_LOCK: Final[threading.Lock] = threading.Lock()
 
 #: Engine ``reason_code`` → stable API business-refusal code.
 _CHECKOUT_BY_REASON_CODE: Final[dict[str, str]] = {
     REASON_INACTIVE_EMPLOYEE: CHECKOUT_EMPLOYEE_INACTIVE,
     REASON_NO_OPEN_SESSION: CHECKOUT_NO_OPEN_SESSION,
     REASON_CHECKOUT_COOLDOWN: CHECKOUT_COOLDOWN,
+}
+
+_CHECKIN_BY_REASON_CODE: Final[dict[str, str]] = {
+    REASON_INACTIVE_EMPLOYEE: CHECKIN_EMPLOYEE_INACTIVE,
+    REASON_OPEN_SESSION_EXISTS: CHECKIN_OPEN_SESSION_EXISTS,
+    REASON_CHECKIN_COOLDOWN: CHECKIN_COOLDOWN,
 }
 
 _CHECKOUT_MESSAGES: Final[dict[str, str]] = {
@@ -185,6 +219,35 @@ _CHECKOUT_MESSAGES: Final[dict[str, str]] = {
         "cooldown window; this check-out is declined."
     ),
 }
+
+_CHECKIN_MESSAGES: Final[dict[str, str]] = {
+    CHECKIN_NO_EMPLOYEE: "No employee exists for the requested identifier.",
+    CHECKIN_EMPLOYEE_INACTIVE: (
+        "An inactive employee cannot check in."
+    ),
+    CHECKIN_OPEN_SESSION_EXISTS: (
+        "An open attendance session already exists for this employee; a "
+        "check-in requires a closed session."
+    ),
+    CHECKIN_COOLDOWN: (
+        "A check-in was recorded for this employee within the check-in "
+        "cooldown window; this check-in is declined."
+    ),
+}
+
+
+class CheckinRejected(RuntimeError):
+    """A check-in was refused by business policy (never by infrastructure).
+
+    ``code`` is a stable machine value from the module's ``CHECKIN_*``
+    constants and ``message`` is a fixed sanitized sentence; neither is ever
+    built from a driver error, a DSN, or a row value.
+    """
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        self.message = _CHECKIN_MESSAGES[code]
+        super().__init__(f"{code}: {self.message}")
 
 
 class CheckoutRejected(RuntimeError):
@@ -414,17 +477,18 @@ class AttendanceQueryService:
             raise CheckoutRejected(CHECKOUT_NO_EMPLOYEE)
         key = employee_id.strip()
 
-        employee = employee_lookup(key)
-        if employee is None:
-            raise CheckoutRejected(CHECKOUT_NO_EMPLOYEE)
-        if not isinstance(employee, Employee):
-            raise TypeError(
-                "employee_lookup must return an Employee or None, got "
-                f"{type(employee).__name__}"
-            )
-        # Load → decide → append is one logical operation; the lock keeps a
-        # second in-process request from observing the same open session.
-        with _CHECKOUT_CRITICAL_SECTION:
+        # Existence lookup, validation, load → decide → append are one logical
+        # operation; the shared lock keeps a second in-process check-in or
+        # check-out from observing the same state or a stale employee row.
+        with _ATTENDANCE_MUTATION_LOCK:
+            employee = employee_lookup(key)
+            if employee is None:
+                raise CheckoutRejected(CHECKOUT_NO_EMPLOYEE)
+            if not isinstance(employee, Employee):
+                raise TypeError(
+                    "employee_lookup must return an Employee or None, got "
+                    f"{type(employee).__name__}"
+                )
             return self._check_out_under_lock(employee)
 
     def _check_out_under_lock(self, employee: Employee) -> AttendanceEvent:
@@ -457,6 +521,95 @@ class AttendanceQueryService:
                 f"{decision.reason_code!r}"
             )
         raise CheckoutRejected(code)
+
+    # -- the operator check-in -----------------------------------------
+
+    def checkin(
+        self,
+        employee_id: str,
+        *,
+        employee_lookup: Callable[[str], Employee | None],
+    ) -> AttendanceEvent:
+        """Append one operator-authorized ``CHECK_IN`` through the engine.
+
+        The employee must exist (404 is this layer's concern). Every other rule
+        — active status, open-session rejection, ``check_in_cooldown_seconds``
+        — is decided by :meth:`src.attendance.AttendanceEngine.operator_checkin`,
+        so no copy of the policy lives here. A refusal appends **nothing**.
+
+        Args:
+            employee_id: Requested identifier (whitespace stripped, otherwise
+                verbatim — the model's own normalization never runs here).
+            employee_lookup: Authoritative status lookup (the repository). Must
+                return an ``Employee`` or ``None``; anything else is a
+                programming error and raises ``TypeError``.
+
+        Returns:
+            The appended :class:`~src.attendance.AttendanceEvent` — returned
+            **only after** the store's durable append returned.
+
+        Raises:
+            CheckinRejected: business refusal (unknown employee, inactive
+                employee, open session, check-in cooldown). The message is
+                fixed and sanitized.
+            TypeError: ``employee_lookup`` returned a non-``Employee``.
+            src.attendance_store.CorruptAttendanceJournalError: the journal is
+                unreadable or a record fails validation (propagated, so the
+                route layer can answer its distinct unavailable state).
+            src.attendance_store.AttendanceStorePersistenceError: the append
+                failed; the record's persistence is unconfirmed and no retry is
+                attempted.
+            src.db.DatabaseUnavailableError: the metadata store could not be
+                reached while looking the employee up.
+            src.eligibility.EligibilityUnavailable: the authoritative fresh
+                eligibility read raised nothing usable at the mutation
+                boundary. Nothing is appended and no attendance state is
+                mutated.
+        """
+        if not isinstance(employee_id, str) or not employee_id.strip():
+            raise CheckinRejected(CHECKIN_NO_EMPLOYEE)
+        key = employee_id.strip()
+
+        # Existence lookup, validation, load → decide → append are one logical
+        # operation; the shared lock keeps a concurrent in-process check-in or
+        # check-out from observing the same state or a stale employee row.
+        with _ATTENDANCE_MUTATION_LOCK:
+            employee = employee_lookup(key)
+            if employee is None:
+                raise CheckinRejected(CHECKIN_NO_EMPLOYEE)
+            if not isinstance(employee, Employee):
+                raise TypeError(
+                    "employee_lookup must return an Employee or None, got "
+                    f"{type(employee).__name__}"
+                )
+            return self._check_in_under_lock(employee)
+
+    def _check_in_under_lock(self, employee: Employee) -> AttendanceEvent:
+        """The serialized check-in critical section (see the module docstring)."""
+        events, _ = self.list_events()
+        engine = self._operator_engine(employee, events)
+        decision = engine.operator_checkin(
+            employee.employee_id,
+            authorization=OPERATOR_CHECKIN_AUTHORIZATION,
+        )
+
+        if (
+            decision.status is AttendanceDecisionStatus.EVENT_CREATED
+            and decision.event is not None
+        ):
+            # Durable append is the success boundary: nothing is reported as a
+            # check-in until the store's fsync has returned.
+            self._store.append(decision.event)
+            return decision.event
+
+        code = _CHECKIN_BY_REASON_CODE.get(decision.reason_code or "")
+        if code is None:
+            raise RuntimeError(
+                "operator check-in invariant violated: decision status "
+                f"{decision.status.value} with reason_code "
+                f"{decision.reason_code!r}"
+            )
+        raise CheckinRejected(code)
 
     def _operator_engine(
         self, employee: Employee, events: Sequence[AttendanceEvent]
@@ -509,6 +662,21 @@ class AttendanceQueryService:
                 employee.employee_id,
                 elapsed_seconds=_elapsed_seconds(
                     now_wall, last_check_out.occurred_at
+                ),
+            )
+        # The check-in cooldown anchor is independent of the session state:
+        # scan the journal history for this employee's latest CHECK_IN even
+        # when a later CHECK_OUT exists (a check-out never clears the check-in
+        # cooldown). `_latest_event_of_type` uses the fold's ordering rule
+        # (later timestamp, ties broken by later journal position).
+        last_check_in = _latest_event_of_type(
+            events, employee.employee_id, EventType.CHECK_IN
+        )
+        if last_check_in is not None:
+            engine.restore_suppression_anchor(
+                employee.employee_id,
+                elapsed_seconds=_elapsed_seconds(
+                    now_wall, last_check_in.occurred_at
                 ),
             )
         return engine

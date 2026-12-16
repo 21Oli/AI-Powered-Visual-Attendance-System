@@ -175,12 +175,13 @@ credential is the backend's `va_session` cookie, which the browser attaches to
 | `src/lib/navigation.ts` | `NAV_ITEMS` with the permission each area requires |
 | `src/components/auth/` | `RequireAuth`, `RequirePermission`, `LoginForm`, `UserMenu`, status screens |
 
-### BFF allowlist (11 rules)
+### BFF allowlist (12 rules)
 
-Exactly eleven method/path pairs — the eight business routes plus the three
-authentication routes — and nothing else is reachable through either BFF entry
-point. There is no wildcard, no arbitrary method and no client-supplied upstream
-URL anywhere in the table (`src/lib/server/proxy.ts`, `ROUTE_RULES`).
+Exactly twelve method/path pairs — the health, employee and attendance routes
+(nine) plus the three authentication routes — and nothing else is reachable
+through either BFF entry point. There is no wildcard, no arbitrary method and no
+client-supplied upstream URL anywhere in the table (`src/lib/server/proxy.ts`,
+`ROUTE_RULES`).
 
 | Method | Path | `va_session` forwarded | `Origin` forwarded | `Set-Cookie` returned | Body accepted |
 |---|---|---|---|---|---|
@@ -194,6 +195,7 @@ URL anywhere in the table (`src/lib/server/proxy.ts`, `ROUTE_RULES`).
 | `PATCH` | `/api/v1/employees/{employee_id}` | yes | yes | no | yes |
 | `POST` | `/api/v1/employees/{employee_id}/deactivate` | yes | yes | no | no |
 | `GET` | `/api/v1/attendance` | yes | no | no | no |
+| `POST` | `/api/v1/attendance/{employee_id}/check-in` | yes | yes | no | no |
 | `POST` | `/api/v1/attendance/{employee_id}/checkout` | yes | yes | no | no |
 
 The backend's four user-administration routes (`/api/v1/users...`) are **not** in
@@ -212,8 +214,8 @@ Security behaviour:
 * **Body policy.** A body is forwarded only where the matched rule allows one —
   `POST /auth/login`, `POST /employees` and `PATCH /employees/{id}` — capped at
   4 KiB (`PROXY_MAX_BODY_BYTES`), with a larger body refused as
-  `413 PROXY_REQUEST_INVALID`. Checkout, logout and every other route forward no
-  body even if one is supplied.
+  `413 PROXY_REQUEST_INVALID`. Check-in, checkout, logout and every other route
+  forward no body even if one is supplied.
 * **Redirects are never followed** (`redirect: "manual"`); a 3xx becomes
   `502 BACKEND_REDIRECT_REFUSED`, so traffic cannot leave the trusted origin.
 * **Failures are sanitized**: `502 BACKEND_UNAVAILABLE`, `504 BACKEND_TIMEOUT`,
@@ -226,17 +228,19 @@ Security behaviour:
 * **Session forwarding.** The `va_session` cookie is forwarded — extracted and
   syntax-checked, never logged, never persisted, never put in a query or a
   response body — only on the ten rules that can carry an ambient credential:
-  the eight business routes plus `/api/v1/auth/me` and `/api/v1/auth/logout`.
-  Login (there is no session yet) and the public health route never receive it.
-  The allowlist is matched *before* the header is attached, the destination
-  stays the fixed server-only origin, and no client header (`Origin` excepted on
-  the six rules above) is passed through. The backend still validates the
+  the employee and attendance routes plus `/api/v1/auth/me` and
+  `/api/v1/auth/logout`. Login (there is no session yet) and the public health
+  route never receive it. The allowlist is matched *before* the header is
+  attached, the destination stays the fixed server-only origin, and no client
+  header (`Origin` excepted on the seven rules above) is passed through. The
+  backend still validates the
   session and decides RBAC: a missing, malformed or stale cookie is forwarded as
   no cookie at all and the backend's own `401`/`403` is preserved.
 * **Origin forwarding (CP6b-R2).** The browser's `Origin` is forwarded
-  unchanged on exactly six rules — `POST /api/v1/auth/login`,
+  unchanged on exactly seven rules — `POST /api/v1/auth/login`,
   `POST /api/v1/auth/logout`, `POST /api/v1/employees`,
-  `PATCH /api/v1/employees/{id}`, `POST /api/v1/employees/{id}/deactivate` and
+  `PATCH /api/v1/employees/{id}`, `POST /api/v1/employees/{id}/deactivate`,
+  `POST /api/v1/attendance/{id}/check-in` and
   `POST /api/v1/attendance/{id}/checkout` — so the backend's trusted-origin
   guard (the CSRF check) can require exactly one trusted origin end-to-end.
   It is never synthesised: an absent `Origin` stays absent and the backend
@@ -309,10 +313,11 @@ requires, and `visibleNavItems(role)` filters it with the presentation mirror in
 
 `RequirePermission` keeps a restricted page from rendering a shell full of
 refused requests. The mirror grants exactly the backend matrix: **Admin** all
-eight permissions; **HR Manager** `employees:read`, `employees:create`,
-`employees:update`, `attendance:read`, `attendance:checkout`; **Operator**
-`employees:read`, `attendance:read`, `attendance:checkout`; **Auditor**
-`employees:read`, `attendance:read`, `audit:read`. An unresolved or unknown role
+nine permissions; **HR Manager** `employees:read`, `employees:create`,
+`employees:update`, `attendance:read`, `attendance:check_in`,
+`attendance:checkout`; **Operator** `employees:read`, `attendance:read`,
+`attendance:check_in`, `attendance:checkout`; **Auditor** `employees:read`,
+`attendance:read`, `audit:read`. An unresolved or unknown role
 sees only the entries that need no permission.
 
 ### Security properties and their limits

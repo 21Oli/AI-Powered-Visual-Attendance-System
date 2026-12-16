@@ -82,6 +82,7 @@ class Permission(str, Enum):
     EMPLOYEES_UPDATE = "employees:update"
     EMPLOYEES_DEACTIVATE = "employees:deactivate"
     ATTENDANCE_READ = "attendance:read"
+    ATTENDANCE_CHECK_IN = "attendance:check_in"
     ATTENDANCE_CHECKOUT = "attendance:checkout"
     AUDIT_READ = "audit:read"
     USERS_MANAGE = "users:manage"
@@ -124,6 +125,7 @@ ROLE_PERMISSIONS: Final[Mapping[Role, frozenset[Permission]]] = MappingProxyType
                 Permission.EMPLOYEES_CREATE,
                 Permission.EMPLOYEES_UPDATE,
                 Permission.ATTENDANCE_READ,
+                Permission.ATTENDANCE_CHECK_IN,
                 Permission.ATTENDANCE_CHECKOUT,
             }
         ),
@@ -131,6 +133,7 @@ ROLE_PERMISSIONS: Final[Mapping[Role, frozenset[Permission]]] = MappingProxyType
             {
                 Permission.EMPLOYEES_READ,
                 Permission.ATTENDANCE_READ,
+                Permission.ATTENDANCE_CHECK_IN,
                 Permission.ATTENDANCE_CHECKOUT,
             }
         ),

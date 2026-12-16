@@ -48,16 +48,15 @@ database was contacted, and no test suite was executed for this checkpoint.
 
 - **Prefix.** Every route is registered under `API_PREFIX = "/api/v1"`
   (`src/api.py`). There is no unversioned surface.
-- **Route inventory constant.** `APPROVED_ROUTES` in `src/api.py` lists **15
-  (path, method) pairs**: 1 health, 3 authentication, 5 employee, 2 attendance and 4
+- **Route inventory constant.** `APPROVED_ROUTES` in `src/api.py` lists **16
+  (path, method) pairs**: 1 health, 3 authentication, 5 employee, 3 attendance and 4
   user-administration. The list is the served inventory; a route outside it does not
   exist.
-- **Module docstring wording.** Some docstrings in `src/api.py` call the pre-P5.6 set
-  "the eight business routes plus login, logout and me" — that count treats
-  `GET /health` as one of the business routes. The grouping used in this document is the
-  explicit one: health, authentication, employee, attendance, user administration.
-  The two descriptions are not contradictory; the eight counted
-  health + 5 employee + 2 attendance.
+- **Grouping.** `src/api.py` describes the inventory as the approved business routes
+  plus login, logout and me; this document uses the explicit grouping: health,
+  authentication, employee, attendance, user administration. There are five
+  state-changing business routes: employee create/update/deactivate and attendance
+  check-in/check-out.
 - **Interactive documentation is disabled.** `docs_url=None`, `redoc_url=None`,
   `openapi_url=None` (`src/api.py`, `create_app`). There is no `/docs`, `/redoc` or
   `/openapi.json` endpoint, and no machine-readable schema is served. The models in
@@ -180,7 +179,7 @@ claiming a role, user ID or permission is ignored: no code path reads one.
 ### 4.2 Permission names
 
 `employees:read`, `employees:create`, `employees:update`, `employees:deactivate`,
-`attendance:read`, `attendance:checkout`, `audit:read`, `users:manage`.
+`attendance:read`, `attendance:check_in`, `attendance:checkout`, `audit:read`, `users:manage`.
 `SOURCE-VERIFIED` (`src/authz.py`).
 
 `audit:read` is granted to the Auditor role but **no route in the served inventory
@@ -190,9 +189,9 @@ requires it**; no audit-reading endpoint exists.
 
 | Role | Granted permissions |
 |---|---|
-| `Admin` | Every permission (`employees:read/create/update/deactivate`, `attendance:read/checkout`, `audit:read`, `users:manage`) |
-| `HR Manager` | `employees:read`, `employees:create`, `employees:update`, `attendance:read`, `attendance:checkout` |
-| `Operator` | `employees:read`, `attendance:read`, `attendance:checkout` |
+| `Admin` | Every permission (`employees:read/create/update/deactivate`, `attendance:read/check_in/checkout`, `audit:read`, `users:manage`) |
+| `HR Manager` | `employees:read`, `employees:create`, `employees:update`, `attendance:read`, `attendance:check_in`, `attendance:checkout` |
+| `Operator` | `employees:read`, `attendance:read`, `attendance:check_in`, `attendance:checkout` |
 | `Auditor` | `employees:read`, `attendance:read`, `audit:read` |
 
 `SOURCE-VERIFIED`; the matrix is also `TEST-VERIFIED` by `tests/test_authz.py` and
@@ -411,6 +410,34 @@ with `created_at` as an ISO 8601 string. No extra keys are emitted.
 - `SOURCE-VERIFIED`; `TEST-VERIFIED`. Live read returned an empty dataset in
   `PHASE 6 EXECUTED`.
 
+**`POST /api/v1/attendance/{employee_id}/check-in`**
+
+- Purpose: record an operator check-in for one employee.
+- Authentication: session. Permission: `attendance:check_in`. Origin: required when
+  the session cookie is present.
+- Path parameter: `employee_id`.
+- Request body: **empty by contract** (`CheckinRequest` accepts an explicit `{}` and
+  forbids unknown fields, so a client cannot smuggle a fabricated timestamp or event
+  ID). The body is optional.
+- Success: `201` with the event payload — issued only **after** the durable journal
+  append.
+- Business refusals (`409` unless stated, code `CHECKIN_REJECTED`, with a nested
+  `reason` field carrying the machine code):
+  - `404 EMPLOYEE_NOT_FOUND` when the employee does not exist;
+  - `reason: "EMPLOYEE_INACTIVE"` — the employee is inactive;
+  - `reason: "OPEN_SESSION_EXISTS"` — an open attendance session already exists;
+  - `reason: "CHECKIN_COOLDOWN"` — a check-in was recorded inside the cooldown window.
+- Infrastructure failures: `422 PERSISTENCE_REJECTED` (rejected before any write, journal
+  unchanged), `503 PERSISTENCE_UNCONFIRMED` (the append may have reached disk; not
+  retried), `503 ATTENDANCE_UNAVAILABLE` (journal unreadable), `503 AUDIT_UNAVAILABLE`,
+  `503 DATABASE_UNAVAILABLE`.
+- Writes: audit intent (`attendance.checkin`) is recorded before the business
+  mutation; the check-in event is appended to the attendance journal during the
+  mutation; the audit result follows the append (with `journal_event_id` in the
+  result metadata).
+- `SOURCE-VERIFIED`; `TEST-VERIFIED` (`tests/test_operator_checkin.py`,
+  `tests/test_api_endpoints.py`, `tests/test_api_audit.py`).
+
 **`POST /api/v1/attendance/{employee_id}/checkout`**
 
 - Purpose: record an operator check-out for one employee.
@@ -437,8 +464,9 @@ with `created_at` as an ISO 8601 string. No extra keys are emitted.
 - `SOURCE-VERIFIED`; `TEST-VERIFIED` (`tests/test_api_endpoints.py`,
   `tests/test_api_audit.py`, `tests/test_api_rbac.py`,
   `tests/test_audit_failure_regression.py`).
-  The end-to-end attendance **lifecycle is `NOT VERIFIED`** — there is no check-in route
-  in the served inventory (Phase 6 F4).
+  The operator check-in/check-out **lifecycle is covered offline** by
+  `tests/test_operator_checkin.py` and `tests/test_api_endpoints.py`; live runtime
+  verification remains separate (Phase 6 F4).
 - Note: the check-out mutation boundary consults the authoritative eligibility source
   immediately before the append; an eligibility outage is reported as `503
   DATABASE_UNAVAILABLE` with the "outcome could not be confirmed" message and is not
@@ -610,15 +638,16 @@ paths and employee/biometric data never appear; diagnostics stay in server logs.
 | `400` | `INVALID_LIMIT`, `VALIDATION_FAILED`, `USER_ADMIN_ERROR`, `USER_ALREADY_EXISTS`, `USER_NOT_FOUND`, `INVALID_ROLE`, `PASSWORD_TOO_SHORT`, `LAST_ADMIN_PROTECTED`, `SELF_ROLE_CHANGE`, `SELF_DEACTIVATION`, `ADMIN_ALREADY_EXISTS` | User-administration routes |
 | `401` | `AUTHENTICATION_REQUIRED` | Any session-authenticated route; failed login |
 | `403` | `PERMISSION_DENIED` | RBAC guard (authenticated, insufficient role) |
-| `403` | `ORIGIN_NOT_ALLOWED` | Trusted-Origin guard (login, logout, the seven cookie-authenticated business mutations, including the three user-administration routes) |
+| `403` | `ORIGIN_NOT_ALLOWED` | Trusted-Origin guard (login, logout, the eight cookie-authenticated business mutations, including the three user-administration routes) |
 | `403` | `FORBIDDEN` | User administration, non-administrator actor |
-| `404` | `EMPLOYEE_NOT_FOUND` | Employee read/rename/deactivate; check-out for an unknown employee |
+| `404` | `EMPLOYEE_NOT_FOUND` | Employee read/rename/deactivate; check-in/check-out for an unknown employee |
 | `404` / `405` | `HTTP_ERROR` | Framework routing refusal, rendered through the same envelope with a sanitized detail-derived message |
 | `409` | `EMPLOYEE_EXISTS` | Employee create |
+| `409` | `CHECKIN_REJECTED` (with `reason`) | Check-in business refusal (inactive employee, open session exists, cooldown) |
 | `409` | `CHECKOUT_REJECTED` (with `reason`) | Check-out business refusal (inactive employee, no open session, cooldown) |
 | `422` | `REQUEST_INVALID` | Pydantic shape/type/extra-field failure, any route with a body |
 | `422` | `EMPLOYEE_INVALID` | Employee business validation; non-positive `limit`; invalid cursor |
-| `422` | `PERSISTENCE_REJECTED` | Check-out rejected before any write |
+| `422` | `PERSISTENCE_REJECTED` | Attendance check-in/check-out rejected before any write |
 | `429` | `LOGIN_RATE_LIMITED` | Login throttle, with `Retry-After` |
 | `500` | `INTERNAL_ERROR` | Last-resort handler |
 | `503` | `AUDIT_UNAVAILABLE` | Mandatory audit could not record an intent; the mutation was not attempted |
@@ -652,9 +681,10 @@ development origin elsewhere; tests inject their own list.
 
 - `POST /auth/login` and `POST /auth/logout` **always** require exactly one `Origin`
   header that canonicalises to an allowlist member.
-- The seven cookie-authenticated business mutations — `POST /employees`,
+- The eight cookie-authenticated business mutations — `POST /employees`,
   `PATCH /employees/{employee_id}`, `POST /employees/{employee_id}/deactivate`,
-  `POST /attendance/{employee_id}/checkout`, `POST /users`,
+  `POST /attendance/{employee_id}/check-in`, `POST /attendance/{employee_id}/checkout`,
+  `POST /users`,
   `PATCH /users/{user_id}/role`, `POST /users/{user_id}/deactivate` — require it
   **whenever the request presents the session cookie**. The guard runs after authentication, so an expired session still
   answers `401` while a forged cross-site mutation answers the sanitized
@@ -758,7 +788,7 @@ reinterpreted by this document.
 | **Phase 6 F1** — two residual sessions from earlier checkpoints | retained | Session hygiene, not endpoint behaviour |
 | **Phase 6 F2** — logout replay not verified | retained | `204` and revocation were confirmed; the replay request was never issued |
 | **Phase 6 F3** — one failing automated test (`test_cli_refuses_a_wrong_target_before_connecting`, guard reports `target_forbidden_database` instead of `target_database_mismatch`) | retained | Tooling guard, not an API endpoint; the guard still fails closed |
-| **Phase 6 F4** — attendance lifecycle untested | retained | Only check-out exists; there is **no check-in route**, so a full lifecycle cannot be exercised through the API |
+| **Phase 6 F4** — attendance lifecycle untested | retained | Operator check-in and check-out routes exist and have offline tests; live end-to-end lifecycle verification remains separate |
 | **Phase 6 F5** — biometric recognition unverified | retained | Recognition feeds attendance, not an endpoint contract |
 | **Phase 6 F6** — non-Admin runtime RBAC untested | retained | Only `Admin` was exercised at runtime; `HR Manager`, `Operator` and `Auditor` behaviour is unverified |
 | **Phase 6 F7** — authenticated forged-`Origin` not re-tested | retained | The guard is source-verified; the authenticated case was not repeated |
@@ -766,7 +796,7 @@ reinterpreted by this document.
 | Liveness calibration | `INCONCLUSIVE`, stage disabled by default | No API surface exposes liveness results |
 | End-to-end latency / p99 | `INCONCLUSIVE` | No latency guarantee is stated or measured for any endpoint |
 | Deployment CORS / TLS / reverse proxy | `NOT VERIFIED` | The service sends no CORS headers; behaviour behind a proxy was never validated |
-| Attendance lifecycle and biometric recognition | `NOT VERIFIED` | No check-in route; no end-to-end biometric validation |
+| Live attendance lifecycle and biometric recognition | `NOT VERIFIED` | Operator check-in/check-out route tests are offline; live end-to-end lifecycle and biometric validation remain unverified |
 | Interactive documentation | absent by design | `docs_url`/`redoc_url`/`openapi_url` are `None`; no schema endpoint exists |
 | `event_payload` docstring | source/documentation mismatch | Docstring says five fields; the implementation returns four (§5.4) |
 | Login throttle | process-local | 5 attempts / 15 minutes per username, not coordinated across processes |

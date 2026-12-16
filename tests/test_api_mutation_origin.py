@@ -148,6 +148,12 @@ class RecordingAttendanceService:
         self.calls.append(("list_events",))
         return [], False
 
+    def checkin(self, employee_id: str, *, employee_lookup):
+        self.calls.append(("checkin", employee_id))
+        from src.api_service import CheckinRejected
+
+        raise CheckinRejected("EMPLOYEE_NOT_FOUND")
+
     def checkout(self, employee_id: str, *, employee_lookup):
         self.calls.append(("checkout", employee_id))
         raise CheckoutRejected("EMPLOYEE_NOT_FOUND")
@@ -261,6 +267,9 @@ MUTATIONS = [
     ),
     pytest.param(
         "POST", f"{EMP}/E1/deactivate", None, id="POST /employees/{id}/deactivate",
+    ),
+    pytest.param(
+        "POST", f"{ATT}/E1/check-in", None, id="POST /attendance/{id}/check-in",
     ),
     pytest.param(
         "POST", f"{ATT}/E1/checkout", None, id="POST /attendance/{id}/checkout",

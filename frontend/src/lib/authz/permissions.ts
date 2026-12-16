@@ -11,23 +11,24 @@
  *
  * * only the four known role strings grant anything — `null`, `undefined`, an
  *   object or an unknown spelling (`"admin"`, `"Superuser"`) gets nothing;
- * * a permission that is not one of the eight known names is denied;
+ * * a permission that is not one of the nine known names is denied;
  * * there is no wildcard, no inheritance and no implicit administrative power.
  *
- * `tests/permissions.test.ts` pins the whole four-by-seven matrix plus the
+ * `tests/permissions.test.ts` pins the whole four-by-nine matrix plus the
  * refusal cases, so drift from `src/authz.py` is visible in review rather than
  * discovered in the UI.
  */
 
 import type { UserRole } from "../api/types";
 
-/** The eight permissions, exactly as the backend spells them. */
+/** The nine permissions, exactly as the backend spells them. */
 export const PERMISSIONS = [
   "employees:read",
   "employees:create",
   "employees:update",
   "employees:deactivate",
   "attendance:read",
+  "attendance:check_in",
   "attendance:checkout",
   "audit:read",
   "users:manage",
@@ -45,15 +46,21 @@ export const ROLE_PERMISSIONS: Readonly<
     "employees:create",
     "employees:update",
     "attendance:read",
+    "attendance:check_in",
     "attendance:checkout",
   ],
-  Operator: ["employees:read", "attendance:read", "attendance:checkout"],
+  Operator: [
+    "employees:read",
+    "attendance:read",
+    "attendance:check_in",
+    "attendance:checkout",
+  ],
   Auditor: ["employees:read", "attendance:read", "audit:read"],
 };
 
 const KNOWN_PERMISSIONS: ReadonlySet<string> = new Set(PERMISSIONS);
 
-/** Whether `value` is one of the eight permission names. */
+/** Whether `value` is one of the nine permission names. */
 export function isPermission(value: unknown): value is Permission {
   return typeof value === "string" && KNOWN_PERMISSIONS.has(value);
 }

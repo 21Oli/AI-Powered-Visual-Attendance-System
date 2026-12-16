@@ -136,9 +136,11 @@ __all__ = [
     "AttendanceDecision",
     "AttendanceEngine",
     "REASON_AUTHORIZATION_REQUIRED",
+    "REASON_CHECKIN_COOLDOWN",
     "REASON_CHECKOUT_COOLDOWN",
     "REASON_INACTIVE_EMPLOYEE",
     "REASON_NO_OPEN_SESSION",
+    "REASON_OPEN_SESSION_EXISTS",
     "default_event_id_factory",
 ]
 
@@ -191,6 +193,8 @@ REASON_AUTHORIZATION_REQUIRED = "authorization_required"
 REASON_INACTIVE_EMPLOYEE = "employee_inactive"
 REASON_NO_OPEN_SESSION = "no_open_session"
 REASON_CHECKOUT_COOLDOWN = "checkout_cooldown"
+REASON_OPEN_SESSION_EXISTS = "open_session_exists"
+REASON_CHECKIN_COOLDOWN = "checkin_cooldown"
 
 
 @dataclass(frozen=True)
@@ -818,6 +822,196 @@ class AttendanceEngine:
                     "verified identity accepted by the check-out policy; "
                     "open session closed"
                 )
+            ),
+            authorization=(
+                AuthorizationSource.OPERATOR_AUTHORIZATION if operator else None
+            ),
+        )
+
+    def operator_checkin(
+        self,
+        employee_id: str,
+        *,
+        authorization: OperatorAuthorization | None,
+    ) -> AttendanceDecision:
+        """Record one **operator-authorized** ``CHECK_IN`` (additive).
+
+        This is the operator/API path for check-in. It never calls
+        :meth:`update`, never accepts or builds a
+        :class:`~src.temporal_verification.TemporalVerificationResult`, and
+        therefore never claims biometric verification. The biometric
+        :meth:`update` check-in policy is deliberately left unchanged.
+
+        The operator check-in policy has two independent gates:
+
+        1. **Open session** — an operator check-in is refused with
+           ``REASON_OPEN_SESSION_EXISTS`` when the employee already has an
+           open session (in-memory marker first, then the configured
+           ``open_session_lookup`` hook when the marker is absent). When no
+           marker exists and no authoritative hook is configured, the
+           open-session state is unknown and the check-in is refused closed
+           (an absent marker is never assumed to mean no open session).
+        2. **Check-in cooldown** — an operator check-in is refused with
+           ``REASON_CHECKIN_COOLDOWN`` when the last accepted check-in is
+           within ``check_in_cooldown_seconds``. The cooldown applies even
+           after a check-out: the independent check-in anchor is never
+           cleared by a check-out.
+
+        Args:
+            employee_id: Exact employee identifier (never transformed; the
+                caller supplies the authoritative stored value).
+            authorization: The operator authorization. Omitted/``None``/wrong
+                type yields ``AUTHORIZATION_REQUIRED`` with no event and no
+                state change.
+
+        Returns:
+            A frozen :class:`AttendanceDecision`. Refusals carry a
+            ``reason_code`` (``REASON_INACTIVE_EMPLOYEE``,
+            ``REASON_OPEN_SESSION_EXISTS``, ``REASON_CHECKIN_COOLDOWN``) and
+            ``authorization`` set to
+            :attr:`AuthorizationSource.OPERATOR_AUTHORIZATION`.
+
+        Raises:
+            AttendanceInputError: invalid employee ID, an invalid clock value,
+                or an invalid injected hook return (no state change).
+        """
+        if not isinstance(authorization, OperatorAuthorization):
+            _logger.debug(
+                "operator check-in withheld: no valid operator authorization"
+            )
+            return AttendanceDecision(
+                status=AttendanceDecisionStatus.AUTHORIZATION_REQUIRED,
+                event=None,
+                reason=(
+                    "an operator check-in requires an explicit "
+                    "OperatorAuthorization; no biometric verification exists "
+                    "for this request and none is inferred"
+                ),
+                reason_code=REASON_AUTHORIZATION_REQUIRED,
+            )
+        if not isinstance(employee_id, str) or not employee_id.strip():
+            raise AttendanceInputError(
+                "employee_id must be a non-empty str, got "
+                f"{type(employee_id).__name__}"
+            )
+
+        refusal = self._refuse_inactive(
+            employee_id, reason_code=REASON_INACTIVE_EMPLOYEE
+        )
+        if refusal is not None:
+            return refusal
+
+        now_monotonic = self._monotonic_now()
+        return self._decide_check_in(
+            employee_id, now_monotonic, authorization=authorization
+        )
+
+    def _decide_check_in(
+        self,
+        employee_id: str,
+        now_monotonic: float,
+        *,
+        authorization: OperatorAuthorization | None = None,
+    ) -> AttendanceDecision:
+        """Apply the operator check-in policy after the shared gates.
+
+        Order: open-session rejection first, then the independent check-in
+        cooldown, then acceptance. Every rejection below creates no event and
+        mutates no map. When no in-memory marker exists and no authoritative
+        ``open_session_lookup`` hook is configured, the open-session state is
+        unknown and the check-in is refused closed.
+        """
+        operator = authorization is not None
+
+        # -- Open-session adjudication (operator flow only) -------------
+        session_open = employee_id in self._open_sessions
+        if not session_open:
+            if self._open_session_lookup is None:
+                _logger.debug(
+                    "operator check-in withheld: no in-memory open-session "
+                    "marker and no open_session_lookup hook (bounded-memory "
+                    "miss cannot be reconstructed in this configuration)"
+                )
+                return AttendanceDecision(
+                    status=AttendanceDecisionStatus.SUPPRESSED,
+                    event=None,
+                    reason=(
+                        "no in-memory open-session marker for this employee; "
+                        "without an open_session_lookup hook the bounded "
+                        "session state cannot be reconstructed, so the "
+                        "check-in is rejected (in-memory eviction is not "
+                        "treated as evidence a durable session is closed)"
+                    ),
+                    reason_code=(
+                        REASON_OPEN_SESSION_EXISTS if operator else None
+                    ),
+                )
+            hook_result = self._open_session_lookup(employee_id)
+            if not isinstance(hook_result, bool):
+                raise AttendanceInputError(
+                    f"employee {employee_id!r}: open_session_lookup "
+                    f"returned {type(hook_result).__name__}, expected bool"
+                )
+            session_open = hook_result
+        if session_open:
+            _logger.debug(
+                "operator check-in withheld: an open session exists"
+            )
+            return AttendanceDecision(
+                status=AttendanceDecisionStatus.SUPPRESSED,
+                event=None,
+                reason=(
+                    "an attendance session is already open for this "
+                    "employee; an operator check-in requires a closed session"
+                ),
+                reason_code=REASON_OPEN_SESSION_EXISTS if operator else None,
+            )
+
+        # -- Check-in cooldown (independent of the check-out gate) ------
+        anchor = self._check_in_anchors.get(employee_id)
+        if anchor is not None:
+            elapsed = now_monotonic - anchor
+            if elapsed < self._cooldown:
+                _logger.debug(
+                    "operator check-in suppressed within cooldown "
+                    "(elapsed %.1f of %.1f seconds)",
+                    elapsed,
+                    self._cooldown,
+                )
+                return AttendanceDecision(
+                    status=AttendanceDecisionStatus.SUPPRESSED,
+                    event=None,
+                    reason=(
+                        "a check-in exists within the suppression "
+                        f"interval ({elapsed:.1f} < {self._cooldown:.1f} "
+                        "seconds elapsed)"
+                    ),
+                    reason_code=REASON_CHECKIN_COOLDOWN if operator else None,
+                )
+            # elapsed >= cooldown: the anchor expired deterministically.
+
+        # -- Create the event (all validation BEFORE any state change) --
+        event = self._build_event(employee_id, EventType.CHECK_IN)
+        if len(self._check_in_anchors) >= self._config.max_tracked_employees:
+            if employee_id not in self._check_in_anchors:
+                self._evict_lru_anchor(self._check_in_anchors)
+        self._check_in_anchors[employee_id] = now_monotonic
+        if len(self._open_sessions) >= self._config.max_tracked_employees:
+            if employee_id not in self._open_sessions:
+                self._evict_lru_marker(self._open_sessions)
+        self._open_sessions[employee_id] = now_monotonic
+        _logger.info(
+            "attendance %s event created (site totals: %d tracked "
+            "check-ins)",
+            event.event_type.value,
+            len(self._check_in_anchors),
+        )
+        return AttendanceDecision(
+            status=AttendanceDecisionStatus.EVENT_CREATED,
+            event=event,
+            reason=(
+                "operator authorization accepted by the check-in policy; "
+                "session opened"
             ),
             authorization=(
                 AuthorizationSource.OPERATOR_AUTHORIZATION if operator else None

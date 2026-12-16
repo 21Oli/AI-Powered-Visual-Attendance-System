@@ -639,8 +639,8 @@ restoring a verified backup. `SOURCE-VERIFIED`
 ### 9.2 `404 PROXY_ROUTE_NOT_ALLOWED`
 
 - **Symptom:** a proxy call answers `404` with `PROXY_ROUTE_NOT_ALLOWED`.
-- **Cause:** the path is outside the 11-rule allowlist. The allowlist covers health, the
-  three authentication routes and the seven business endpoints; the four `/api/v1/users*`
+- **Cause:** the path is outside the 12-rule allowlist. The allowlist covers health, the
+  three authentication routes and the eight business endpoints; the four `/api/v1/users*`
   routes are **not** proxied. `SOURCE-VERIFIED`
 - **Diagnose:** compare the requested method/path with the allowlist table in
   [`../frontend/README.md`](../frontend/README.md) §BFF allowlist.
@@ -1030,7 +1030,7 @@ restoring a verified backup. `SOURCE-VERIFIED`
 | Full database-backed serving startup | **NOT VERIFIED** (F-P83-02, Low, **OPEN**) | A local start is your observation, not accepted evidence |
 | Deployment CORS / TLS / reverse proxy | `NOT VERIFIED` | Do not assume protections exist; only an in-process probe shows no CORS headers |
 | Non-Admin runtime RBAC | `NOT VERIFIED` (Phase 6 F6) | Role behaviour beyond Admin is unproven at runtime |
-| Attendance lifecycle | `NOT VERIFIED` (Phase 6 F4) | No check-in route; lifecycle paths unexercised |
+| Attendance lifecycle | `NOT VERIFIED` (Phase 6 F4) | Operator check-in/check-out routes have offline tests; live lifecycle paths unexercised |
 | Biometric recognition / liveness | `NOT VERIFIED`, `INCONCLUSIVE` | Recognition accuracy and spoof resistance are not established |
 | End-to-end latency / p99 | `INCONCLUSIVE` / `NOT MEASURED` | No performance guarantee can be quoted |
 | Login throttle | process-local | Counters are not shared across processes |
@@ -1070,7 +1070,7 @@ observed before and after. Then stop. Do not attempt a speculative repair.
 | [`OPERATIONS_RUNBOOK.md`](OPERATIONS_RUNBOOK.md) | The authoritative start/stop, migration, audit, backup and restore procedures referenced throughout this guide. |
 | [`CONFIGURATION_AND_LIMITATIONS.md`](CONFIGURATION_AND_LIMITATIONS.md) | Every environment variable with source-verified defaults and failure behaviour; the findings and limitations register. |
 | [`API_REFERENCE.md`](API_REFERENCE.md) | Route inventory, authentication, authorization, payloads, error codes and the retained CSRF limitation. |
-| [`../frontend/README.md`](../frontend/README.md) | Dashboard install/run, the 11-rule BFF allowlist, cookie and role-aware UI rules. |
+| [`../frontend/README.md`](../frontend/README.md) | Dashboard install/run, the 12-rule BFF allowlist, cookie and role-aware UI rules. |
 | [`README.md`](README.md) | The documentation index and the meaning of the Current / Evidence / Historical labels. |
 | [`PHASE_OWNER_ACCEPTANCE_LEDGER.md`](PHASE_OWNER_ACCEPTANCE_LEDGER.md) | Owner decisions and the limitations retained with each acceptance. |
 | [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | Development, testing, documentation and change-control expectations for contributors. |

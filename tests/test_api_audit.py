@@ -21,7 +21,7 @@ from src.api import API_PREFIX, create_app
 from src.api_audit import AuditSubsystem
 from src.api_auth import AuthenticatedPrincipal, AuthenticationRequired
 from src.api_login import LoginResult
-from src.api_service import CheckoutRejected
+from src.api_service import CheckinRejected, CheckoutRejected
 from src.attendance import AttendanceEvent, EventType
 from src.audit_schema import (
     AuditAction,
@@ -182,6 +182,7 @@ class FakeAttendance:
     def __init__(self, event: AttendanceEvent | None = None) -> None:
         self.calls: list[tuple] = []
         self.on_checkout = None
+        self.on_checkin = None
         self.event = event or AttendanceEvent(
             event_id="ev-1",
             employee_id="E1",
@@ -189,6 +190,14 @@ class FakeAttendance:
             occurred_at=datetime(2026, 11, 16, 9, 30, tzinfo=UTC),
         )
         self.error: BaseException | None = None
+
+    def checkin(self, employee_id: str, *, employee_lookup):
+        self.calls.append(("checkin", employee_id))
+        if self.on_checkin is not None:
+            self.on_checkin()
+        if self.error is not None:
+            raise self.error
+        return self.event
 
     def checkout(self, employee_id: str, *, employee_lookup):
         self.calls.append(("checkout", employee_id))
@@ -348,6 +357,12 @@ def test_restricted_subsystem_blocks_every_mutation_before_business(
             app,
             method="POST",
             path=f"{API_PREFIX}/attendance/E1/checkout",
+            body={},
+        ),
+        call(
+            app,
+            method="POST",
+            path=f"{API_PREFIX}/attendance/E1/check-in",
             body={},
         ),
     ]
@@ -770,6 +785,195 @@ def test_checkout_corrupt_journal_is_not_applied(tmp_path: Path) -> None:
     result = events(tmp_path)[1]
     assert result.outcome is AuditOutcome.ERROR
     assert result.reason_code is AuditReasonCode.DATABASE_UNAVAILABLE
+
+
+def test_checkin_writes_intent_before_the_business_operation(
+    tmp_path: Path,
+) -> None:
+    attendance = FakeAttendance()
+    seen: list[int] = []
+    attendance.on_checkin = lambda: seen.append(len(events(tmp_path)))
+    app, *_ = build_app(tmp_path, attendance=attendance)
+    call(
+        app,
+        method="POST",
+        path=f"{API_PREFIX}/attendance/E1/check-in",
+        body={},
+    )
+    assert seen == [1]
+
+
+def test_checkin_intent_failure_blocks_the_business_operation(
+    tmp_path: Path,
+) -> None:
+    attendance = FakeAttendance()
+    app, *_ = build_app(
+        tmp_path,
+        attendance=attendance,
+        subsystem=restricted(AuditJournalUnavailableError("unavailable")),
+    )
+    response = call(
+        app,
+        method="POST",
+        path=f"{API_PREFIX}/attendance/E1/check-in",
+        body={},
+    )
+    assert response["status"] == 503
+    assert response["payload"]["error"] == {
+        "code": "AUDIT_UNAVAILABLE",
+        "message": (
+            "The operation was not attempted because it could not be audited."
+        ),
+    }
+    assert attendance.calls == []
+    assert events(tmp_path) == []
+
+
+def test_checkin_success_records_applied_outcome_and_event_metadata(
+    tmp_path: Path,
+) -> None:
+    event = AttendanceEvent(
+        event_id="ev-checkin",
+        employee_id="E1",
+        event_type=EventType.CHECK_IN,
+        occurred_at=datetime(2026, 11, 16, 9, 30, tzinfo=UTC),
+    )
+    attendance = FakeAttendance(event=event)
+    app, *_ = build_app(tmp_path, attendance=attendance)
+    response = call(
+        app,
+        method="POST",
+        path=f"{API_PREFIX}/attendance/E1/check-in",
+        body={},
+    )
+    assert response["status"] == 201
+    intent, result = events(tmp_path)
+    assert intent.action is AuditAction.ATTENDANCE_CHECKIN
+    assert intent.outcome is AuditOutcome.UNCERTAIN
+    assert intent.reason_code is AuditReasonCode.AWAITING_RESULT
+    assert result.correlation_id == intent.audit_id
+    assert result.outcome is AuditOutcome.SUCCESS
+    assert result.reason_code is AuditReasonCode.OK
+    assert result.metadata["journal_event_id"] == "ev-checkin"
+    assert result.metadata["http_status"] == 201
+
+
+@pytest.mark.parametrize(
+    ("code", "reason", "status"),
+    [
+        ("EMPLOYEE_NOT_FOUND", AuditReasonCode.EMPLOYEE_NOT_FOUND, 404),
+        ("EMPLOYEE_INACTIVE", AuditReasonCode.EMPLOYEE_INACTIVE, 409),
+        ("OPEN_SESSION_EXISTS", AuditReasonCode.OPEN_SESSION_EXISTS, 409),
+        ("CHECKIN_COOLDOWN", AuditReasonCode.CHECKIN_COOLDOWN, 409),
+    ],
+)
+def test_checkin_business_refusals_map_to_not_applied_reasons(
+    tmp_path: Path, code: str, reason: AuditReasonCode, status: int
+) -> None:
+    attendance = FakeAttendance()
+    attendance.error = CheckinRejected(code)
+    app, *_ = build_app(tmp_path, attendance=attendance)
+    response = call(
+        app,
+        method="POST",
+        path=f"{API_PREFIX}/attendance/E1/check-in",
+        body={},
+    )
+    assert response["status"] == status
+    assert response["payload"]["error"]["reason"] == code
+    if code == "EMPLOYEE_NOT_FOUND":
+        assert response["payload"]["error"]["code"] == "EMPLOYEE_NOT_FOUND"
+    else:
+        assert response["payload"]["error"]["code"] == "CHECKIN_REJECTED"
+    result = events(tmp_path)[1]
+    assert result.action is AuditAction.ATTENDANCE_CHECKIN
+    assert result.outcome is AuditOutcome.ERROR
+    assert result.reason_code is reason
+
+
+def test_checkin_corrupt_journal_is_not_applied(tmp_path: Path) -> None:
+    from src.attendance_store import CorruptAttendanceJournalError
+
+    attendance = FakeAttendance()
+    attendance.error = CorruptAttendanceJournalError("corrupt")
+    app, *_ = build_app(tmp_path, attendance=attendance)
+    response = call(
+        app,
+        method="POST",
+        path=f"{API_PREFIX}/attendance/E1/check-in",
+        body={},
+    )
+    assert response["status"] == 503
+    assert response["payload"]["error"]["code"] == "ATTENDANCE_UNAVAILABLE"
+    result = events(tmp_path)[1]
+    assert result.action is AuditAction.ATTENDANCE_CHECKIN
+    assert result.outcome is AuditOutcome.ERROR
+    assert result.reason_code is AuditReasonCode.DATABASE_UNAVAILABLE
+
+
+def test_checkin_persistence_uncertainty_is_unknown(tmp_path: Path) -> None:
+    from src.attendance_store import AttendanceStorePersistenceError
+
+    attendance = FakeAttendance()
+    attendance.error = AttendanceStorePersistenceError("possibly written")
+    app, *_ = build_app(tmp_path, attendance=attendance)
+    response = call(
+        app,
+        method="POST",
+        path=f"{API_PREFIX}/attendance/E1/check-in",
+        body={},
+    )
+    assert response["status"] == 503
+    assert response["payload"]["error"]["code"] == "PERSISTENCE_UNCONFIRMED"
+    result = events(tmp_path)[1]
+    assert result.action is AuditAction.ATTENDANCE_CHECKIN
+    assert result.outcome is AuditOutcome.UNCERTAIN
+    assert result.reason_code is AuditReasonCode.PERSISTENCE_UNCONFIRMED
+    assert len(attendance.calls) == 1
+
+
+def test_checkin_applied_result_failure_returns_audit_result_uncertain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_fsync = writer_module._fsync_file
+    calls = {"n": 0}
+
+    def flaky(handle) -> None:
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise OSError("injected result failure")
+        real_fsync(handle)
+
+    monkeypatch.setattr(writer_module, "_fsync_file", flaky)
+    event = AttendanceEvent(
+        event_id="ev-checkin",
+        employee_id="E1",
+        event_type=EventType.CHECK_IN,
+        occurred_at=datetime(2026, 11, 16, 9, 30, tzinfo=UTC),
+    )
+    attendance = FakeAttendance(event=event)
+    app, *_ = build_app(tmp_path, attendance=attendance)
+    response = call(
+        app,
+        method="POST",
+        path=f"{API_PREFIX}/attendance/E1/check-in",
+        body={},
+    )
+    monkeypatch.undo()
+
+    assert [entry[0] for entry in attendance.calls] == ["checkin"]
+    assert response["status"] == 503
+    assert response["payload"]["error"] == {
+        "code": "AUDIT_RESULT_UNCERTAIN",
+        "message": (
+            "The operation may have been applied, but its audit result "
+            "could not be recorded. Do not retry blindly."
+        ),
+    }
+    assert app.state.audit_subsystem.state == "ready"
+    records = events(tmp_path)
+    assert records[0].action is AuditAction.ATTENDANCE_CHECKIN
+    assert records[0].reason_code is AuditReasonCode.AWAITING_RESULT
 
 
 # ---------------------------------------------------------------------------

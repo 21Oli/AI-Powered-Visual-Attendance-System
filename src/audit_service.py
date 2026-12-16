@@ -101,6 +101,7 @@ MUTATION_ACTIONS: Final[tuple[AuditAction, ...]] = (
     AuditAction.EMPLOYEE_CREATE,
     AuditAction.EMPLOYEE_UPDATE,
     AuditAction.EMPLOYEE_DEACTIVATE,
+    AuditAction.ATTENDANCE_CHECKIN,
     AuditAction.ATTENDANCE_CHECKOUT,
     AuditAction.USER_CREATE,
     AuditAction.USER_ROLE_CHANGE,
@@ -292,6 +293,23 @@ _MUTATION_RESULTS: Final[dict[AuditAction, frozenset[_ResultKey]]] = {
                 AuditOutcome.UNCERTAIN,
                 AuditReasonCode.DATABASE_OUTCOME_UNKNOWN,
             ),
+        }
+    ),
+    AuditAction.ATTENDANCE_CHECKIN: frozenset(
+        {
+            (AuditOutcome.SUCCESS, AuditReasonCode.OK),
+            (AuditOutcome.ERROR, AuditReasonCode.EMPLOYEE_NOT_FOUND),
+            (AuditOutcome.ERROR, AuditReasonCode.EMPLOYEE_INACTIVE),
+            (AuditOutcome.ERROR, AuditReasonCode.OPEN_SESSION_EXISTS),
+            (AuditOutcome.ERROR, AuditReasonCode.CHECKIN_COOLDOWN),
+            (AuditOutcome.ERROR, AuditReasonCode.VALIDATION_FAILED),
+            (AuditOutcome.ERROR, AuditReasonCode.DATABASE_UNAVAILABLE),
+            (AuditOutcome.ERROR, AuditReasonCode.INTERNAL_ERROR),
+            (
+                AuditOutcome.UNCERTAIN,
+                AuditReasonCode.DATABASE_OUTCOME_UNKNOWN,
+            ),
+            (AuditOutcome.UNCERTAIN, AuditReasonCode.PERSISTENCE_UNCONFIRMED),
         }
     ),
     AuditAction.ATTENDANCE_CHECKOUT: frozenset(
@@ -677,7 +695,8 @@ class AuditService:
 
         Unknown is neither success nor failure and must never be reported as
         either. Only ``DATABASE_OUTCOME_UNKNOWN`` (any mutation) and
-        ``PERSISTENCE_UNCONFIRMED`` (attendance checkout) are accepted.
+        ``PERSISTENCE_UNCONFIRMED`` (attendance check-in/check-out) are
+        accepted.
         """
         return self.record_result(
             intent,

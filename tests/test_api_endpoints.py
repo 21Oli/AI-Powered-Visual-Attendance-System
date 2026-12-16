@@ -28,7 +28,7 @@ from src.api import API_PREFIX, APPROVED_ROUTES, create_app
 from src.api_auth import AuthenticatedPrincipal
 from src.api_service import AttendanceQueryService, EmployeeQueryService
 from src.attendance import AttendanceEvent, EventType
-from src.attendance_store import AttendanceEventStore
+from src.attendance_store import AttendanceEventStore, AttendanceStorePersistenceError
 from src.config import AppSettings
 from src.employee import Employee
 from src.employee_repository import EmployeeAlreadyExists, EmployeeNotFound
@@ -186,6 +186,20 @@ def _event(employee_id: str, event_type: EventType, offset_minutes: int = 0):
         event_type=event_type,
         occurred_at=datetime.now(UTC) + timedelta(minutes=offset_minutes),
     )
+
+
+class _FailingAppendStore:
+    def __init__(self, inner: AttendanceEventStore, error: Exception) -> None:
+        self._inner = inner
+        self._error = error
+        self.append_calls = 0
+
+    def load_events(self):
+        return self._inner.load_events()
+
+    def append(self, event: AttendanceEvent):
+        self.append_calls += 1
+        raise self._error
 
 
 # ---------------------------------------------------------------------------
@@ -533,3 +547,173 @@ def test_checkout_does_not_fabricate_verification_evidence(api) -> None:
         "from src.temporal_verification import",
     ):
         assert forbidden not in source
+
+
+# ---------------------------------------------------------------------------
+# Check-in
+# ---------------------------------------------------------------------------
+
+
+def test_checkin_returns_201_with_exact_four_field_payload(api) -> None:
+    base, _, store = api
+    _call(
+        base,
+        "POST",
+        f"{API_PREFIX}/employees",
+        {"employee_id": "E1", "full_name": "Name"},
+    )
+
+    status, payload = _call(
+        base, "POST", f"{API_PREFIX}/attendance/E1/check-in"
+    )
+
+    assert status == 201
+    assert set(payload) == {
+        "event_id",
+        "employee_id",
+        "event_type",
+        "occurred_at",
+    }
+    assert payload["event_id"]
+    assert payload["employee_id"] == "E1"
+    assert payload["event_type"] == "check_in"
+    occurred_at = datetime.fromisoformat(payload["occurred_at"])
+    assert occurred_at.tzinfo is not None
+    journal = store.load_events().events
+    assert [event.event_type for event in journal] == [EventType.CHECK_IN]
+    assert journal[0].event_id == payload["event_id"]
+
+
+def test_checkin_unknown_employee_returns_404(api) -> None:
+    base, _, _ = api
+    status, payload = _call(
+        base, "POST", f"{API_PREFIX}/attendance/ghost/check-in"
+    )
+    assert status == 404
+    assert payload["error"]["code"] == "EMPLOYEE_NOT_FOUND"
+
+
+def test_checkin_inactive_employee_returns_409(api) -> None:
+    base, _, _ = api
+    _call(
+        base,
+        "POST",
+        f"{API_PREFIX}/employees",
+        {"employee_id": "E1", "full_name": "Name", "is_active": False},
+    )
+    status, payload = _call(
+        base, "POST", f"{API_PREFIX}/attendance/E1/check-in"
+    )
+    assert status == 409
+    assert payload["error"]["code"] == "CHECKIN_REJECTED"
+    assert payload["error"]["reason"] == "EMPLOYEE_INACTIVE"
+
+
+def test_checkin_open_session_returns_open_session_exists(api) -> None:
+    base, _, store = api
+    _call(
+        base,
+        "POST",
+        f"{API_PREFIX}/employees",
+        {"employee_id": "E1", "full_name": "Name"},
+    )
+    store.append(_event("E1", EventType.CHECK_IN, -10))
+
+    status, payload = _call(
+        base, "POST", f"{API_PREFIX}/attendance/E1/check-in"
+    )
+    assert status == 409
+    assert payload["error"]["code"] == "CHECKIN_REJECTED"
+    assert payload["error"]["reason"] == "OPEN_SESSION_EXISTS"
+
+
+def test_checkin_within_cooldown_returns_checkin_cooldown(api) -> None:
+    base, _, store = api
+    _call(
+        base,
+        "POST",
+        f"{API_PREFIX}/employees",
+        {"employee_id": "E1", "full_name": "Name"},
+    )
+    store.append(_event("E1", EventType.CHECK_IN, -4))
+    store.append(_event("E1", EventType.CHECK_OUT, -1))
+
+    status, payload = _call(
+        base, "POST", f"{API_PREFIX}/attendance/E1/check-in"
+    )
+    assert status == 409
+    assert payload["error"]["code"] == "CHECKIN_REJECTED"
+    assert payload["error"]["reason"] == "CHECKIN_COOLDOWN"
+
+
+def test_checkin_rejects_a_fabricated_body(api) -> None:
+    base, _, _ = api
+    status, payload = _call(
+        base,
+        "POST",
+        f"{API_PREFIX}/attendance/E1/check-in",
+        {
+            "event_id": "forged",
+            "occurred_at": "2020-01-01T00:00:00Z",
+        },
+    )
+    assert status == 422
+    assert payload["error"]["code"] == "REQUEST_INVALID"
+
+
+def test_checkin_corrupt_journal_returns_503_and_is_not_repaired(api) -> None:
+    base, _, store = api
+    _call(
+        base,
+        "POST",
+        f"{API_PREFIX}/employees",
+        {"employee_id": "E1", "full_name": "Name"},
+    )
+    journal = store.journal_path
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    original = b'{"not":"a record"}\n'
+    journal.write_bytes(original)
+
+    status, payload = _call(
+        base, "POST", f"{API_PREFIX}/attendance/E1/check-in"
+    )
+    assert status == 503
+    assert payload["error"]["code"] == "ATTENDANCE_UNAVAILABLE"
+    assert journal.read_bytes() == original
+
+
+def test_checkin_persistence_uncertainty_returns_503(tmp_path: Path) -> None:
+    settings = AppSettings(data_dir=tmp_path)
+    real = AttendanceEventStore(settings)
+    failing = _FailingAppendStore(
+        real, AttendanceStorePersistenceError("possibly written")
+    )
+    repository = FakeEmployeeRepository()
+    repository.rows["E1"] = Employee(
+        employee_id="E1",
+        full_name="Name",
+        is_active=True,
+        created_at=datetime.now(UTC),
+    )
+    app = create_app(
+        settings,
+        employee_service=EmployeeQueryService(repository),
+        attendance_service=AttendanceQueryService(
+            failing,
+            active_status=lambda ids: {
+                key: repository.rows[key].is_active
+                for key in ids
+                if key in repository.rows
+            },
+        ),
+        principal_resolver=lambda request: _TEST_PRINCIPAL,
+    )
+    with _serve(app) as base:
+        status, payload = _call(
+            base, "POST", f"{API_PREFIX}/attendance/E1/check-in"
+        )
+
+    assert status == 503
+    assert payload["error"]["code"] == "PERSISTENCE_UNCONFIRMED"
+    assert failing.append_calls == 1
+    assert list(real.load_events().events) == []

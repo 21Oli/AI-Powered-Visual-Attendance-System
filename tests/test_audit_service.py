@@ -82,6 +82,18 @@ EXPECTED_MUTATION_RESULTS: dict[AuditAction, set[tuple[AuditOutcome, AuditReason
         (AuditOutcome.ERROR, AuditReasonCode.INTERNAL_ERROR),
         (AuditOutcome.UNCERTAIN, AuditReasonCode.DATABASE_OUTCOME_UNKNOWN),
     },
+    AuditAction.ATTENDANCE_CHECKIN: {
+        (AuditOutcome.SUCCESS, AuditReasonCode.OK),
+        (AuditOutcome.ERROR, AuditReasonCode.EMPLOYEE_NOT_FOUND),
+        (AuditOutcome.ERROR, AuditReasonCode.EMPLOYEE_INACTIVE),
+        (AuditOutcome.ERROR, AuditReasonCode.OPEN_SESSION_EXISTS),
+        (AuditOutcome.ERROR, AuditReasonCode.CHECKIN_COOLDOWN),
+        (AuditOutcome.ERROR, AuditReasonCode.VALIDATION_FAILED),
+        (AuditOutcome.ERROR, AuditReasonCode.DATABASE_UNAVAILABLE),
+        (AuditOutcome.ERROR, AuditReasonCode.INTERNAL_ERROR),
+        (AuditOutcome.UNCERTAIN, AuditReasonCode.DATABASE_OUTCOME_UNKNOWN),
+        (AuditOutcome.UNCERTAIN, AuditReasonCode.PERSISTENCE_UNCONFIRMED),
+    },
     AuditAction.ATTENDANCE_CHECKOUT: {
         (AuditOutcome.SUCCESS, AuditReasonCode.OK),
         (AuditOutcome.ERROR, AuditReasonCode.EMPLOYEE_NOT_FOUND),
@@ -95,7 +107,7 @@ EXPECTED_MUTATION_RESULTS: dict[AuditAction, set[tuple[AuditOutcome, AuditReason
         (AuditOutcome.UNCERTAIN, AuditReasonCode.PERSISTENCE_UNCONFIRMED),
     },
     # P5.6 user administration. User mutations have no
-    # PERSISTENCE_UNCONFIRMED case (that code remains checkout-only), and a
+    # PERSISTENCE_UNCONFIRMED case (that code remains attendance-only), and a
     # deactivated account reuses EMPLOYEE_INACTIVE for the "already inactive"
     # rejection.
     AuditAction.USER_CREATE: {
@@ -438,10 +450,13 @@ def test_unknown_outcome_records_uncertain(tmp_path: Path) -> None:
     assert persistence.reason_code is AuditReasonCode.PERSISTENCE_UNCONFIRMED
 
 
-def test_persistence_unconfirmed_is_checkout_only(tmp_path: Path) -> None:
+def test_persistence_unconfirmed_is_attendance_only(tmp_path: Path) -> None:
     service, _ = build_service(tmp_path)
     for action in MUTATION_ACTIONS:
-        if action is AuditAction.ATTENDANCE_CHECKOUT:
+        if action in (
+            AuditAction.ATTENDANCE_CHECKIN,
+            AuditAction.ATTENDANCE_CHECKOUT,
+        ):
             continue
         mutation = intent(service, action)
         with pytest.raises(AuditPolicyError):

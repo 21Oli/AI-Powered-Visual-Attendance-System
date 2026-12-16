@@ -26,8 +26,8 @@ section reads the ledger and the source at HEAD; it does not record acceptance.
 | Scope | Recorded status |
 |---|---|
 | Phase 1 — Computer Vision Core | Implemented; software regression evidence exists. Empirical CV evaluation is BLOCKED on consented labelled data and model artefacts. No Phase 1 acceptance entry is in the ledger. |
-| Phase 2 — Attendance and business rules | Implemented and tested at component level; the end-to-end attendance lifecycle is untested (no check-in route). No Phase 2 acceptance entry is in the ledger. |
-| Phase 3 — PostgreSQL and FastAPI | Implemented; PostgreSQL stores employee metadata and the attendance journal stays authoritative. The Phase 3 checkpoint had eight endpoints; the current API has **15 routes**. No Phase 3 acceptance entry is in the ledger. PostgreSQL-backed serving startup was validated under P8.6 Task 03 on a disposable loopback PostgreSQL 18 instance. |
+| Phase 2 — Attendance and business rules | Implemented and tested at component level; the operator check-in/check-out lifecycle is covered by offline tests, not live runtime verification. No Phase 2 acceptance entry is in the ledger. |
+| Phase 3 — PostgreSQL and FastAPI | Implemented; PostgreSQL stores employee metadata and the attendance journal stays authoritative. The Phase 3 checkpoint had eight endpoints; the current API has **16 routes**. No Phase 3 acceptance entry is in the ledger. PostgreSQL-backed serving startup was validated under P8.6 Task 03 on a disposable loopback PostgreSQL 18 instance. |
 | Phase 4 — Web dashboard | Implemented: Next.js dashboard and same-origin BFF. Automated tests exist; the production build was not re-verified in Phase 8 (`NOT VERIFIED` at the P8.5 baseline). No Phase 4 acceptance entry is in the ledger. |
 | Phase 5 — Security, RBAC and audit | **ACCEPTED with disclosed limitations (2026-11-20)**; real-PostgreSQL concurrency verification is BLOCKED. |
 | Phase 6 — Docker and deployment | **ACCEPTED WITH FINDINGS (2026-11-27)**, limitations F1–F7 retained. Covers Phase 6 container-deployment scope only. |
@@ -76,8 +76,9 @@ Phase 6 acceptance covers deployment scope only, and Phase 8 acceptance is
 checkpoint-scoped. The application is **not production-ready**, and release
 packaging is **FAIL**. Still outstanding or unverified:
 
-- **Attendance check-in/check-out lifecycle** — untested end to end; no check-in
-  route exists (Phase 6 F4).
+- **Attendance check-in/check-out lifecycle** — operator check-in and check-out
+  routes exist and are covered by offline tests; live runtime verification remains
+  separate (Phase 6 F4).
 - **Real biometric recognition** — unverified; real-world accuracy is not
   claimed (Phase 6 F5; Phase 1 empirical evaluation BLOCKED).
 - **Liveness** — uncalibrated, disabled by default, unverified on real faces.
@@ -151,7 +152,7 @@ in the API, configuration and operations documents linked below).
   `src/eligibility.py` and `src/attendance_store.py`; accepted events are
   appended to the JSONL attendance journal, which remains the sole
   authoritative attendance record.
-- **FastAPI backend** — 15 routes under `/api/v1`; the route layer delegates to
+- **FastAPI backend** — 16 routes under `/api/v1`; the route layer delegates to
   `src/api_service.py` and `src/user_service.py`. Session authentication,
   four-role authorization and trusted-Origin checks live in `src/authz.py`,
   `src/session_service.py` and `src/origin.py`.
@@ -162,7 +163,7 @@ in the API, configuration and operations documents linked below).
   with read-only verification and rotation tooling.
 - **Frontend BFF** — the Next.js dashboard calls the backend only through its
   same-origin server-side proxy (`/api/v1/backend/...`, `/api/v1/auth/...`),
-  which applies an 11-rule method/path allowlist
+  which applies a 12-rule method/path allowlist
   (`frontend/src/lib/server/proxy.ts`). The four `/api/v1/users*` routes are not
   proxied.
 
@@ -208,7 +209,7 @@ checkpoint), **Not yet verified**.
 | Capability | Implemented | Automated-test verified | Runtime/checkpoint verified | Not yet verified |
 |---|---|---|---|---|
 | Face detection, quality, enrollment, embeddings, temporal verification, unknown-face handling | Yes | Yes (offline, synthetic) | Phase 1 smoke path; Phase 6 container started with empty model/embedding storage | Real-camera accuracy and real-model inference; empirical CV evaluation BLOCKED |
-| Attendance engine, eligibility and JSONL journal | Yes | Yes (offline/synthetic) | Durable smoke with injected camera/detector doubles; read-only attendance read in Phase 6 | Full check-in/check-out lifecycle through the API (no check-in route); supervised real-camera `--live --durable` run |
+| Attendance engine, eligibility and JSONL journal | Yes | Yes (offline/synthetic) | Durable smoke with injected camera/detector doubles; read-only attendance read in Phase 6 | Live check-in/check-out lifecycle through the API; supervised real-camera `--live --durable` run |
 | Authentication, sessions, four-role authorization, trusted Origin | Yes | Yes (offline ASGI; CSRF cases for all three user-admin mutations) | Admin login/logout/`/me`, employee and attendance flows through the BFF in Phase 6 CP6b | Non-Admin roles at runtime (F6); logout replay (F2); authenticated forged-Origin end to end (F7) |
 | PostgreSQL metadata, migrations, startup schema gate | Yes | Yes (offline + guarded Tier-2 harness) | Disposable loopback PostgreSQL 18: V001/V002 applied, health 200, protected 401, startup refusals (P8.6 Task 03) | Production deployment; Tier-2 real-database concurrency BLOCKED since Phase 5 |
 | Audit journal, hash chain, rotation and archive | Yes | Yes (including fresh-install archive initialization) | Read-only chain verification in Phase 6 CP6b and P8.3 synthetic checks | POSIX/network-filesystem behaviour; concurrent initialization stress test |
@@ -242,18 +243,19 @@ python -m pytest tests/ -v                      # Linux/macOS
 
 ## HTTP API (`/api/v1`, loopback by default)
 
-The FastAPI backend serves **15 routes** under `/api/v1`: the eight Phase 3
-business endpoints, the three Phase 5 authentication endpoints and the four
-Admin-only user-administration endpoints. Authentication, sessions, the role
-matrix and the complete route inventory are documented in the subsections
-"Route inventory", "Authentication and sessions" and "Roles and permissions"
-below.
+The FastAPI backend serves **16 routes** under `/api/v1`: the health, employee
+and attendance endpoints (nine routes), the three Phase 5 authentication
+endpoints and the four Admin-only user-administration endpoints.
+Authentication, sessions, the role matrix and the complete route inventory are
+documented in the subsections "Route inventory", "Authentication and sessions"
+and "Roles and permissions" below.
 
-- `src/api.py` serves the eight business endpoints under `/api/v1`, and
+- `src/api.py` serves the employee and attendance endpoints under `/api/v1`, and
   every route has behaviour:
   `GET /health` (liveness), `POST/GET /employees`,
   `GET/PATCH /employees/{employee_id}`,
-  `POST /employees/{employee_id}/deactivate`, `GET /attendance` and
+  `POST /employees/{employee_id}/deactivate`, `GET /attendance`,
+  `POST /attendance/{employee_id}/check-in` and
   `POST /attendance/{employee_id}/checkout`.
 - **The routes contain no business logic.** They translate HTTP into one
   call on `src/api_service.py`, which delegates to the existing
@@ -271,20 +273,22 @@ below.
   store. A torn tail is reported (`incomplete_trailing_record`), never
   repaired on read; a corrupt or unreadable journal answers
   `503 ATTENDANCE_UNAVAILABLE` and leaves the file untouched.
-- **Checkout is an operator-authorized engine call**, not a camera decision:
-  `POST /attendance/{id}/checkout` supplies an explicit
-  `OperatorAuthorization` to `AttendanceEngine.operator_checkout`, which applies
-  the same policy code as the camera path — active employee, open session, and
-  the 300 s `check_out_cooldown_seconds` window (an owner-approved decision: an
-  operator check-out inside that window is refused, not exempted). `201` only
-  after the durable JSONL append; `404` for an unknown employee;
-  `409 CHECKOUT_REJECTED` with `EMPLOYEE_INACTIVE`, `NO_OPEN_SESSION` or
-  `CHECKOUT_COOLDOWN`; `503` with `PERSISTENCE_UNCONFIRMED` when the append
-  cannot be confirmed. No `TemporalVerificationResult` is ever constructed and
-  an authorization cannot be built with the biometric source, so the endpoint
-  never claims biometric verification. Check-out requests are serialized inside
-  the API process, so two overlapping requests cannot both append. No check-in
-  endpoint exists: check-in stays camera-authorized.
+- **Check-in and checkout are operator-authorized engine calls**, not camera
+  decisions: `POST /attendance/{id}/check-in` supplies an explicit
+  `OperatorAuthorization` to `AttendanceEngine.operator_checkin`, and
+  `POST /attendance/{id}/checkout` supplies one to
+  `AttendanceEngine.operator_checkout`. Both apply active-employee, open-session
+  and cooldown policy; `201` only after the durable JSONL append; `404` for an
+  unknown employee; `409 CHECKIN_REJECTED` (`EMPLOYEE_INACTIVE`,
+  `OPEN_SESSION_EXISTS`, `CHECKIN_COOLDOWN`) or `409 CHECKOUT_REJECTED`
+  (`EMPLOYEE_INACTIVE`, `NO_OPEN_SESSION`, `CHECKOUT_COOLDOWN`); `503` with
+  `PERSISTENCE_UNCONFIRMED` when an append cannot be confirmed. No
+  `TemporalVerificationResult` is ever constructed and an authorization cannot
+  be built with the biometric source, so these endpoints never claim biometric
+  verification. Both routes share one process-local mutation lock, so
+  overlapping requests inside the API process cannot both append; separate
+  processes are not coordinated. The biometric check-in path remains
+  camera-authorized and unchanged.
 - Nothing in these routes reconciles a residual open session, and no
   database schema was changed for this step (`employee` only).
 - Run it locally (binds to the validated loopback address only):
@@ -380,15 +384,15 @@ cookie; "Origin" means the request must also carry exactly one trusted
 | `PATCH` | `/employees/{employee_id}` | session | `employees:update` | Origin required; `full_name` only |
 | `POST` | `/employees/{employee_id}/deactivate` | session | `employees:deactivate` | Origin required; idempotent |
 | `GET` | `/attendance` | session | `attendance:read` | Whole validated journal, append order |
+| `POST` | `/attendance/{employee_id}/check-in` | session | `attendance:check_in` | Origin required; `201` only after the durable append |
 | `POST` | `/attendance/{employee_id}/checkout` | session | `attendance:checkout` | Origin required; `201` only after the durable append |
 | `GET` | `/users` | session | `users:manage` | Admin only; paginated |
 | `POST` | `/users` | session | `users:manage` | Origin required; Admin only; `201` |
 | `PATCH` | `/users/{user_id}/role` | session | `users:manage` | Origin required; Admin only |
 | `POST` | `/users/{user_id}/deactivate` | session | `users:manage` | Origin required; Admin only; revokes the target's sessions |
 
-There is no check-in route and no audit-read route: check-in remains
-camera-authorized, and `audit:read` exists in the policy matrix but no HTTP
-route consumes it today.
+There is no audit-read route: `audit:read` exists in the policy matrix but no HTTP
+route consumes it today. Check-in is also available as an operator route above.
 
 ### Authentication and sessions
 
@@ -431,8 +435,9 @@ route consumes it today.
   neither the role nor the account.
 - **Trusted origin (CSRF)** — `POST /auth/login` and `POST /auth/logout`
   always require exactly one `Origin` header equal to a configured trust
-  entry; the seven cookie-authenticated business mutations (employees,
-  attendance checkout and the three user-administration mutations
+  entry; the eight cookie-authenticated business mutations (employee
+  mutations, attendance check-in and checkout, and the three
+  user-administration mutations
   `POST /users`, `PATCH /users/{user_id}/role`,
   `POST /users/{user_id}/deactivate`) require it whenever the request carries
   the session cookie. Missing, duplicated, `null`, malformed or untrusted
@@ -475,9 +480,9 @@ non-`Role` value grants nothing, and `is_active = false` grants nothing.
 
 | Role | Permissions |
 |---|---|
-| **Admin** | all eight: `employees:read`, `employees:create`, `employees:update`, `employees:deactivate`, `attendance:read`, `attendance:checkout`, `audit:read`, `users:manage` |
-| **HR Manager** | `employees:read`, `employees:create`, `employees:update`, `attendance:read`, `attendance:checkout` |
-| **Operator** | `employees:read`, `attendance:read`, `attendance:checkout` |
+| **Admin** | all nine: `employees:read`, `employees:create`, `employees:update`, `employees:deactivate`, `attendance:read`, `attendance:check_in`, `attendance:checkout`, `audit:read`, `users:manage` |
+| **HR Manager** | `employees:read`, `employees:create`, `employees:update`, `attendance:read`, `attendance:check_in`, `attendance:checkout` |
+| **Operator** | `employees:read`, `attendance:read`, `attendance:check_in`, `attendance:checkout` |
 | **Auditor** | `employees:read`, `attendance:read`, `audit:read` |
 
 Consequences worth knowing before exposing the API: only Admin may change a

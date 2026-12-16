@@ -1,5 +1,7 @@
-"""Phase 3 Step 40 — the eight-endpoint API (loopback-only; business routes
-are session-authenticated and RBAC-guarded since P5.4.10).
+"""Loopback-only FastAPI service for the current ``/api/v1`` route inventory.
+
+Business routes are session-authenticated and RBAC-guarded since P5.4.10;
+the inventory includes operator attendance check-in and check-out.
 
 Implements the approved ``/api/v1`` route inventory. Every route is a thin
 adapter: it validates the request shape, calls one method on the injected
@@ -12,7 +14,8 @@ Layering
 
 * ``src.api_service`` — the API-shaped service layer over the approved
   ``EmployeeRepository`` and the attendance journal (see its module docstring
-  for the check-out contract and its one documented policy difference).
+  for the attendance mutation contracts and their documented policy
+differences).
 * this module — HTTP only: request models, response payloads, and the mapping
   from typed service results to approved status codes.
 
@@ -59,14 +62,14 @@ Design rules (unchanged from the foundation step)
   from the validated ``va_session`` session, ``401`` when unauthenticated and
   sanitized ``403 PERMISSION_DENIED`` when the role lacks the permission.
   CP6b-R2 adds the CSRF layer those cookie-authenticated mutations need: the
-  four state-changing business routes (employee create/update/deactivate and
-  attendance checkout) additionally require exactly one trusted ``Origin``
-  whenever the request presents the session cookie, answered as the sanitized
-  ``403 ORIGIN_NOT_ALLOWED`` before any business work; safe ``GET`` routes are
-  unchanged, and the identity/RBAC decision still comes from the session.
-  ``GET /api/v1/health`` stays anonymous, and login/logout/``me`` keep their
-  own contracts — they never carry a business permission. The served inventory
-  is the eight business routes plus login, logout and me.
+  five state-changing business routes (employee create/update/deactivate,
+  attendance check-in and check-out) additionally require exactly one trusted
+  ``Origin`` whenever the request presents the session cookie, answered as the
+  sanitized ``403 ORIGIN_NOT_ALLOWED`` before any business work; safe ``GET``
+  routes are unchanged, and the identity/RBAC decision still comes from the
+  session. ``GET /api/v1/health`` stays anonymous, and login/logout/``me`` keep
+  their own contracts — they never carry a business permission. The served
+  inventory is the approved business routes plus login, logout and me.
   Loopback-only
   binding is a development safety measure, explicitly not a production
   security boundary. Documentation URLs stay disabled.
@@ -156,6 +159,7 @@ __all__ = [
     "API_PREFIX",
     "APPROVED_ROUTES",
     "ApprovedRoute",
+    "CheckinRequest",
     "CheckoutRequest",
     "EmployeeCreateRequest",
     "EmployeeUpdateRequest",
@@ -179,6 +183,7 @@ _INTERNAL_ERROR_MESSAGE: str = "Internal server error."
 EMPLOYEE_EXISTS_CODE: str = "EMPLOYEE_EXISTS"
 EMPLOYEE_NOT_FOUND_CODE: str = "EMPLOYEE_NOT_FOUND"
 EMPLOYEE_INVALID_CODE: str = "EMPLOYEE_INVALID"
+CHECKIN_REJECTED_CODE: str = "CHECKIN_REJECTED"
 CHECKOUT_REJECTED_CODE: str = "CHECKOUT_REJECTED"
 ATTENDANCE_UNAVAILABLE_CODE: str = "ATTENDANCE_UNAVAILABLE"
 PERSISTENCE_UNCONFIRMED_CODE: str = "PERSISTENCE_UNCONFIRMED"
@@ -207,12 +212,20 @@ _CHECKOUT_AUDIT_REASONS: dict[str, AuditReasonCode] = {
     "CHECKOUT_COOLDOWN": AuditReasonCode.CHECKOUT_COOLDOWN,
 }
 
+#: Check-in business-refusal code → the approved audit result reason.
+_CHECKIN_AUDIT_REASONS: dict[str, AuditReasonCode] = {
+    "EMPLOYEE_NOT_FOUND": AuditReasonCode.EMPLOYEE_NOT_FOUND,
+    "EMPLOYEE_INACTIVE": AuditReasonCode.EMPLOYEE_INACTIVE,
+    "OPEN_SESSION_EXISTS": AuditReasonCode.OPEN_SESSION_EXISTS,
+    "CHECKIN_COOLDOWN": AuditReasonCode.CHECKIN_COOLDOWN,
+}
+
 
 # ---------------------------------------------------------------------------
-# Approved route inventory (exactly these eleven; never more)
+# Approved route inventory (exactly these sixteen; never more)
 #:
 #: P5.4.5 adds the login endpoint, P5.4.6 the logout endpoint, P5.4.7 the
-#: current-user endpoint and P5.4.10 puts the eight business routes behind the
+#: current-user endpoint and P5.4.10 puts the business routes behind the
 #: centralized RBAC guard (health stays anonymous, authentication routes keep
 #: their own contract). P5.6 adds the four Admin-only user-administration
 #: routes (``users:manage``).
@@ -235,6 +248,7 @@ APPROVED_ROUTES: tuple[ApprovedRoute, ...] = (
     ("/employees/{employee_id}", "PATCH"),
     ("/employees/{employee_id}/deactivate", "POST"),
     ("/attendance", "GET"),
+    ("/attendance/{employee_id}/check-in", "POST"),
     ("/attendance/{employee_id}/checkout", "POST"),
 )
 
@@ -277,6 +291,14 @@ class EmployeeUpdateRequest(BaseModel):
 
 class CheckoutRequest(BaseModel):
     """The check-out body is empty by contract; the employee comes from the
+    path. An explicit empty object is accepted, and unknown fields are
+    refused so a client cannot smuggle a fabricated timestamp or event ID."""
+
+    model_config = {"extra": "forbid"}
+
+
+class CheckinRequest(BaseModel):
+    """The check-in body is empty by contract; the employee comes from the
     path. An explicit empty object is accepted, and unknown fields are
     refused so a client cannot smuggle a fabricated timestamp or event ID."""
 
@@ -975,7 +997,7 @@ def create_app(
     app = FastAPI(
         title="Visual Attendance System API (Phase 3, development)",
         # Doc URLs disabled: the served route inventory must be exactly
-        # the approved endpoints (eight business routes + login + logout + me).
+        # the approved endpoints (business routes + login + logout + me).
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -1357,6 +1379,89 @@ def create_app(
                 503,
                 PERSISTENCE_UNCONFIRMED_CODE,
                 "The check-out could not be confirmed as persisted; it was not "
+                "retried and the journal may or may not contain the record.",
+            )
+        except Exception as exc:
+            response = _record_unexpected_failure(record, exc)
+            if response is None:
+                raise
+            return response
+        record.applied(status=201, journal_event_id=event.event_id)
+        return JSONResponse(status_code=201, content=event_payload(event))
+
+    @app.post(
+        f"{API_PREFIX}/attendance/{{employee_id}}/check-in",
+        status_code=201,
+    )
+    def checkin(
+        employee_id: str,
+        request: Request,
+        body: CheckinRequest | None = None,
+        principal: AuthenticatedPrincipal = guard(Permission.ATTENDANCE_CHECK_IN),
+        _origin: None = mutation_origin_guard,
+    ) -> JSONResponse:
+        """Operator check-in: 201 only after the durable journal append."""
+        from src.attendance_store import (
+            AttendanceStoreError,
+            AttendanceStoreInputError,
+            CorruptAttendanceJournalError,
+        )
+        from src.employee_repository import EmployeeNotFound
+        from src.api_service import CheckinRejected, event_payload
+
+        def lookup(key: str):
+            try:
+                return get_employee().get(key)
+            except EmployeeNotFound:
+                return None
+
+        endpoint = f"{API_PREFIX}/attendance/{{employee_id}}/check-in"
+        method = "POST"
+        record = _begin_mutation(
+            request,
+            principal,
+            action=AuditAction.ATTENDANCE_CHECKIN,
+            target_id=employee_id,
+            endpoint=endpoint,
+            method=method,
+        )
+        try:
+            event = get_attendance().checkin(employee_id, employee_lookup=lookup)
+        except CheckinRejected as exc:
+            status = 404 if exc.code == "EMPLOYEE_NOT_FOUND" else 409
+            code = (
+                EMPLOYEE_NOT_FOUND_CODE
+                if exc.code == "EMPLOYEE_NOT_FOUND"
+                else CHECKIN_REJECTED_CODE
+            )
+            record.not_applied(_CHECKIN_AUDIT_REASONS[exc.code], status=status)
+            return _error_json(status, code, exc.message, reason=exc.code)
+        except CorruptAttendanceJournalError:
+            # The journal could not be read, so no check-in was attempted.
+            record.not_applied(AuditReasonCode.DATABASE_UNAVAILABLE, status=503)
+            return _error_json(
+                503,
+                ATTENDANCE_UNAVAILABLE_CODE,
+                "The attendance journal could not be read; the check-in was "
+                "not attempted.",
+            )
+        except AttendanceStoreInputError:
+            record.not_applied(AuditReasonCode.VALIDATION_FAILED, status=422)
+            return _error_json(
+                422,
+                PERSISTENCE_REJECTED_CODE,
+                "The attendance event was rejected before any write; the "
+                "journal is unchanged.",
+            )
+        except AttendanceStoreError:
+            # The append may have reached disk: unknown, never success/failure.
+            record.unknown(
+                AuditReasonCode.PERSISTENCE_UNCONFIRMED, status=503
+            )
+            return _error_json(
+                503,
+                PERSISTENCE_UNCONFIRMED_CODE,
+                "The check-in could not be confirmed as persisted; it was not "
                 "retried and the journal may or may not contain the record.",
             )
         except Exception as exc:

@@ -24,6 +24,7 @@ const EXPECTED: Record<string, Record<Permission, boolean>> = {
     "employees:update": true,
     "employees:deactivate": true,
     "attendance:read": true,
+    "attendance:check_in": true,
     "attendance:checkout": true,
     "audit:read": true,
     "users:manage": true,
@@ -34,6 +35,7 @@ const EXPECTED: Record<string, Record<Permission, boolean>> = {
     "employees:update": true,
     "employees:deactivate": false,
     "attendance:read": true,
+    "attendance:check_in": true,
     "attendance:checkout": true,
     "audit:read": false,
     "users:manage": false,
@@ -44,6 +46,7 @@ const EXPECTED: Record<string, Record<Permission, boolean>> = {
     "employees:update": false,
     "employees:deactivate": false,
     "attendance:read": true,
+    "attendance:check_in": true,
     "attendance:checkout": true,
     "audit:read": false,
     "users:manage": false,
@@ -54,6 +57,7 @@ const EXPECTED: Record<string, Record<Permission, boolean>> = {
     "employees:update": false,
     "employees:deactivate": false,
     "attendance:read": true,
+    "attendance:check_in": false,
     "attendance:checkout": false,
     "audit:read": true,
     "users:manage": false,
@@ -73,13 +77,14 @@ describe("role/permission matrix", () => {
     );
   });
 
-  it("defines exactly the eight backend permissions", () => {
+  it("defines exactly the nine backend permissions", () => {
     expect([...PERMISSIONS]).toEqual([
       "employees:read",
       "employees:create",
       "employees:update",
       "employees:deactivate",
       "attendance:read",
+      "attendance:check_in",
       "attendance:checkout",
       "audit:read",
       "users:manage",
@@ -110,6 +115,7 @@ describe("role/permission matrix", () => {
     // A role is a flat set: HR Manager holds no `employees:deactivate` merely
     // because it holds `employees:update`.
     expect(roleHasPermission("HR Manager", "employees:deactivate")).toBe(false);
+    expect(roleHasPermission("Auditor", "attendance:check_in")).toBe(false);
     expect(roleHasPermission("Auditor", "attendance:checkout")).toBe(false);
     expect(roleHasPermission("Operator", "audit:read")).toBe(false);
   });
@@ -158,7 +164,7 @@ describe("fail-closed lookups", () => {
     }
   });
 
-  it("recognizes the eight known permission names", () => {
+  it("recognizes the nine known permission names", () => {
     for (const permission of PERMISSIONS) {
       expect(isPermission(permission)).toBe(true);
     }

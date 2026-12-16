@@ -78,10 +78,10 @@ interface RouteRule {
 }
 
 /**
- * The approved allowlist: the eight backend business routes plus the three
- * authentication routes (`login`, `me`, `logout`). Nothing else is reachable
- * through the proxy — there is no wildcard, no arbitrary method and no
- * client-supplied upstream URL anywhere in this table.
+ * The approved allowlist: the backend health, employee and attendance routes
+ * (nine) plus the three authentication routes (`login`, `me`, `logout`).
+ * Nothing else is reachable through the proxy — there is no wildcard, no
+ * arbitrary method and no client-supplied upstream URL anywhere in this table.
  *
  * `forwardsSessionCookie` is the only credential-carrying flag. It is set on
  * the authenticated business routes and on `/me`/logout — never on login
@@ -89,7 +89,7 @@ interface RouteRule {
  * is table-driven, so a route that is not in this list cannot receive the
  * cookie at all: the allowlist match happens before the header is attached.
  *
- * `forwardsOrigin` is the CSRF half of the same policy (CP6b-R2): the four
+ * `forwardsOrigin` is the CSRF half of the same policy (CP6b-R2): the five
  * cookie-authenticated mutations forward the browser's `Origin` unchanged so
  * the backend can require exactly one trusted origin. Safe reads do not
  * forward it, and it is never synthesised when the browser sent none.
@@ -156,6 +156,13 @@ const ROUTE_RULES: readonly RouteRule[] = [
     pattern: ["api", "v1", "attendance"],
     allowsEmployeeQuery: false,
     forwardsSessionCookie: true,
+  },
+  {
+    method: "POST",
+    pattern: ["api", "v1", "attendance", ":employee_id", "check-in"],
+    allowsEmployeeQuery: false,
+    forwardsSessionCookie: true,
+    forwardsOrigin: true,
   },
   {
     method: "POST",

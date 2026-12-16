@@ -81,15 +81,16 @@ browser ──▶ Next.js (frontend, :3000) ──▶ FastAPI (backend, :8000) �
                     └── same-origin BFF allowlist (no CORS, cookie forwarded)
 ```
 
-- **Backend API** — serves 15 routes under `/api/v1` (eight business endpoints, three
-  authentication endpoints, four Admin-only user-administration routes). It performs a
-  read-only startup schema gate before serving and refuses to start when the database
-  migration ledger does not match `migrations/*.sql`. [SOURCE-VERIFIED]
+- **Backend API** — serves 16 routes under `/api/v1` (nine health, employee and
+  attendance endpoints, three authentication endpoints, four Admin-only
+  user-administration routes). It performs a read-only startup schema gate before
+  serving and refuses to start when the database migration ledger does not match
+  `migrations/*.sql`. [SOURCE-VERIFIED]
 - **Frontend** — Next.js App Router application. It never stores a token; the session
   lives only in the backend's `HttpOnly` cookie (`va_session`, `Path=/api/v1`,
   `SameSite=Lax`). All backend traffic goes through its own Route Handlers, which
   enforce a fixed method/path allowlist and forward the browser's `Origin` unchanged on
-  exactly six routes. [SOURCE-VERIFIED]
+  exactly seven routes. [SOURCE-VERIFIED]
 - **PostgreSQL** — stores employee metadata, users and sessions only
   (`migrations/V001__employee.sql`, `V002__security.sql`). It never stores attendance
   events, embeddings or images. [SOURCE-VERIFIED]

@@ -253,17 +253,19 @@ validated.
 - **Server-side vs client-side.** `frontend/src` contains no `NEXT_PUBLIC_*` reference;
   the backend origin and the session token never reach the browser.
   `SOURCE-VERIFIED`
-- **BFF allowlist.** Exactly eleven method/path rules are proxied (`ROUTE_RULES` in
+- **BFF allowlist.** Exactly twelve method/path rules are proxied (`ROUTE_RULES` in
   `frontend/src/lib/server/proxy.ts`): `GET /api/v1/health`; the three authentication
   routes `POST /api/v1/auth/login`, `GET /api/v1/auth/me` and `POST /api/v1/auth/logout`;
   the five employee routes `POST /api/v1/employees`, `GET /api/v1/employees`,
   `GET /api/v1/employees/{id}`, `PATCH /api/v1/employees/{id}` and
-  `POST /api/v1/employees/{id}/deactivate`; and the two attendance routes
-  `GET /api/v1/attendance` and `POST /api/v1/attendance/{id}/checkout`. That is **seven
-  business endpoints plus the one health route and the three authentication routes**.
-  Six of them forward the browser's `Origin` unchanged (login, logout,
+  `POST /api/v1/employees/{id}/deactivate`; and the three attendance routes
+  `GET /api/v1/attendance`, `POST /api/v1/attendance/{id}/check-in` and
+  `POST /api/v1/attendance/{id}/checkout`. That is **eight business endpoints plus the
+  one health route and the three authentication routes**.
+  Seven of them forward the browser's `Origin` unchanged (login, logout,
   `POST /employees`, `PATCH /employees/{id}`,
-  `POST /employees/{id}/deactivate`, `POST /attendance/{id}/checkout`).
+  `POST /employees/{id}/deactivate`, `POST /attendance/{id}/check-in` and
+  `POST /attendance/{id}/checkout`).
   `SOURCE-VERIFIED` `frontend/tests/proxy.test.ts`
 - **`GET /api/v1/health` is proxied.** It is the only rule that is neither business nor
   authentication, is reachable without a session, and forwards neither the `va_session`
@@ -289,8 +291,9 @@ validated.
 ### 6.1 Trusted origins
 
 `ATTENDANCE_TRUSTED_ORIGINS` is an exact allowlist. Login and logout require exactly one
-`Origin` header that canonicalises to a member; the seven cookie-authenticated business
-mutations (employees, attendance checkout and the three user-administration mutations)
+`Origin` header that canonicalises to a member; the eight cookie-authenticated business
+mutations (employee mutations, attendance check-in/check-out and the three
+user-administration mutations)
 require it whenever the request carries the session cookie. Missing,
 duplicated, `null`, malformed or untrusted origins answer `403 ORIGIN_NOT_ALLOWED`.
 There is no `Referer` fallback, no `Host`/`X-Forwarded-*` inference, no wildcard and no
@@ -438,7 +441,8 @@ Phase 6 F1–F7, preserved as recorded: **F1** residual sessions (one live, one
 expired-but-unrevoked from earlier checkpoints); **F2** logout replay not verified;
 **F3** one historically failing test at HEAD `d88658b` (`test_cli_refuses_a_wrong_target_before_connecting`,
 environment-coupled via the workspace `.env`); **F4** attendance check-in/checkout
-lifecycle untested (no check-in route); **F5** biometric recognition unverified;
+lifecycle untested live (operator routes are covered offline); **F5** biometric
+recognition unverified;
 **F6** non-Admin runtime RBAC untested; **F7** authenticated forged-`Origin` not
 re-tested.
 

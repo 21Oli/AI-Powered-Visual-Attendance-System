@@ -172,6 +172,12 @@ class RecordingAttendanceService:
         self.calls.append(("list_events",))
         return [], False
 
+    def checkin(self, employee_id: str, *, employee_lookup):
+        self.calls.append(("checkin", employee_id))
+        from src.api_service import CheckinRejected
+
+        raise CheckinRejected("EMPLOYEE_NOT_FOUND")
+
     def checkout(self, employee_id: str, *, employee_lookup):
         self.calls.append(("checkout", employee_id))
         raise CheckoutRejected("EMPLOYEE_NOT_FOUND")
@@ -350,6 +356,11 @@ PROTECTED = [
         id="GET /attendance",
     ),
     pytest.param(
+        "POST", f"{ATT}/E1/check-in", None,
+        Permission.ATTENDANCE_CHECK_IN, Role.OPERATOR, Role.AUDITOR,
+        id="POST /attendance/{id}/check-in",
+    ),
+    pytest.param(
         "POST", f"{ATT}/E1/checkout", None,
         Permission.ATTENDANCE_CHECKOUT, Role.OPERATOR, Role.AUDITOR,
         id="POST /attendance/{id}/checkout",
@@ -372,7 +383,7 @@ def test_the_only_unprotected_routes_are_health_and_authentication() -> None:
         for path, method in APPROVED_ROUTES
         if path not in {"/health", "/auth/login", "/auth/logout", "/auth/me"}
     }
-    # The eleven business templates behind the RBAC guard: the seven
+    # The twelve business templates behind the RBAC guard: the eight
     # employee/attendance routes plus the four P5.6 user-administration routes.
     # Anything else unprotected would be an accidental authorization bypass.
     protected_templates = {
@@ -382,6 +393,7 @@ def test_the_only_unprotected_routes_are_health_and_authentication() -> None:
         ("/employees/{employee_id}", "PATCH"),
         ("/employees/{employee_id}/deactivate", "POST"),
         ("/attendance", "GET"),
+        ("/attendance/{employee_id}/check-in", "POST"),
         ("/attendance/{employee_id}/checkout", "POST"),
         ("/users", "GET"),
         ("/users", "POST"),
@@ -389,10 +401,10 @@ def test_the_only_unprotected_routes_are_health_and_authentication() -> None:
         ("/users/{user_id}/deactivate", "POST"),
     }
     assert business == protected_templates
-    # The parameterized authorization matrix below covers the seven
+    # The parameterized authorization matrix below covers the eight
     # employee/attendance routes; the four user routes are covered by their own
     # guard (401/403/`users:manage`) tests in ``tests/test_api_user.py``.
-    assert len(PROTECTED) == 7
+    assert len(PROTECTED) == 8
 
 
 @pytest.mark.parametrize(("method", "path", "body", "permission", "allowed", "denied"), PROTECTED)

@@ -123,8 +123,8 @@ def test_route_inventory_is_exactly_the_approved_inventory() -> None:
         (f"{API_PREFIX}{path}", method) for path, method in APPROVED_ROUTES
     )
     assert sorted(inventory) == expected
-    assert len(expected) == 15, (
-        "eight business routes plus P5.4.5 login, P5.4.6 logout, "
+    assert len(expected) == 16, (
+        "the business routes plus P5.4.5 login, P5.4.6 logout, "
         "P5.4.7 me and the four P5.6 user-administration routes"
     )
 

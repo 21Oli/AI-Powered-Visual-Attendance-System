@@ -1033,7 +1033,7 @@ the journal schema version (still 1), or the decision authority.
   `X-Forwarded-Proto` and similar headers are never consulted. An empty
   allowlist fails closed, so staging/production login and logout are
   unavailable until their exact origins are configured. The same guard now also
-  covers the four cookie-authenticated mutations (CP6b-R2) — see the business
+  covers the five cookie-authenticated mutations (CP6b-R2) — see the business
   BFF CSRF handling bullet below.
 * **Proxy.** One strict allowlist (`src/lib/server/proxy.ts`) serves two
   same-origin entry points through one transport (`src/lib/server/handler.ts`):
@@ -1059,12 +1059,12 @@ the journal schema version (still 1), or the decision authority.
   the authority. The backend still validates the session and decides RBAC, so
   cookie presence is never treated as authentication.
 * **Business BFF CSRF handling (CP6b-R2).** Once cookie forwarding made the
-  four cookie-authenticated mutations reachable through the BFF (employee
-  create/update/deactivate and attendance checkout), those routes also became
-  CSRF-capable. The backend enforces `Origin` on them through
+  five cookie-authenticated mutations reachable through the BFF (employee
+  create/update/deactivate, attendance check-in and check-out), those routes
+  also became CSRF-capable. The backend enforces `Origin` on them through
   `require_trusted_origin_for_mutations_dependency` — exactly one `Origin`
   header must canonicalise to an allowlist entry — and the BFF forwards the
-  browser's `Origin` unchanged on exactly those four routes so the check is
+  browser's `Origin` unchanged on exactly those five routes so the check is
   end-to-end. The guard is scoped to requests that actually present the session
   cookie (a forged cross-site request is dangerous precisely because the browser
   attaches its own cookie); cookie-less callers are decided by authentication
@@ -1124,14 +1124,15 @@ the journal schema version (still 1), or the decision authority.
   counters. Distributed rate limiting, IP throttling, CAPTCHA, MFA and account
   lockout are deliberately absent.
 * **Business-route authorization (P5.4.10).** `src/authz.py` is the single
-  authorization policy. It defines eight permissions
+  authorization policy. It defines nine permissions
   (`employees:read`, `employees:create`, `employees:update`,
-  `employees:deactivate`, `attendance:read`, `attendance:checkout`,
-  `audit:read`, `users:manage`) and one immutable role table
-  (`ROLE_PERMISSIONS`, a `MappingProxyType` of `frozenset`s) for exactly the
-  four approved roles: Admin holds all eight; HR Manager holds `employees:read`,
-  `employees:create`, `employees:update`, `attendance:read`,
-  `attendance:checkout`; Operator holds `employees:read`, `attendance:read`,
+  `employees:deactivate`, `attendance:read`, `attendance:check_in`,
+  `attendance:checkout`, `audit:read`, `users:manage`) and one immutable role
+  table (`ROLE_PERMISSIONS`, a `MappingProxyType` of `frozenset`s) for exactly
+  the four approved roles: Admin holds all nine; HR Manager holds
+  `employees:read`, `employees:create`, `employees:update`, `attendance:read`,
+  `attendance:check_in`, `attendance:checkout`; Operator holds
+  `employees:read`, `attendance:read`, `attendance:check_in`,
   `attendance:checkout`; Auditor holds `employees:read`, `attendance:read`,
   `audit:read`. There is no hierarchy, inheritance, wildcard or default grant.
   Identity comes **only** from the validated server-side principal
@@ -1140,11 +1141,12 @@ the journal schema version (still 1), or the decision authority.
   supply a role, user ID or permission. Unknown or non-`Role` values (e.g. the
   string `"Admin"`) and `is_active=False` principals are denied; a malformed
   permission refuses route construction instead of silently protecting
-  nothing. The seven business routes each declare exactly one permission —
+  nothing. The eight business routes each declare exactly one permission —
   `POST /employees` → `employees:create`, `GET /employees` and
   `GET /employees/{id}` → `employees:read`, `PATCH /employees/{id}` →
   `employees:update`, `POST /employees/{id}/deactivate` →
   `employees:deactivate`, `GET /attendance` → `attendance:read`,
+  `POST /attendance/{id}/check-in` → `attendance:check_in`,
   `POST /attendance/{id}/checkout` → `attendance:checkout` — through one
   `guard()` factory over one identity resolver, so no business route can be
   added without choosing a permission. `GET /health` stays anonymous; login,
@@ -1225,7 +1227,7 @@ the journal schema version (still 1), or the decision authority.
   every append; recovery requires a restart and a fresh full verification. Torn
   or malformed records are never repaired or truncated.
 * **Mutations fail closed.** Employee create/update/deactivate and attendance
-  checkout write a durable intent record (`outcome=uncertain`,
+  check-in/check-out write a durable intent record (`outcome=uncertain`,
   `reason_code=AWAITING_RESULT`) before executing and a correlated result record
   afterwards. Intent failure → no mutation, `503 AUDIT_UNAVAILABLE`. Result
   failure after a possibly applied operation → `503 AUDIT_RESULT_UNCERTAIN`
@@ -1316,7 +1318,7 @@ the journal schema version (still 1), or the decision authority.
   `AWAITING_RESULT` and returns a single-use, service-issued `MutationIntent`.
   Results correlate to its `audit_id` and carry its action/actor/target/source/
   request ID; applied is `success`/`OK`, not-applied is `error` + reason, unknown
-  is `uncertain` + `DATABASE_OUTCOME_UNKNOWN` (or checkout's
+  is `uncertain` + `DATABASE_OUTCOME_UNKNOWN` (or attendance check-in/check-out's
   `PERSISTENCE_UNCONFIRMED`).
 * **Failure semantics.** A failed intent (or standalone write) raises
   `AuditUnavailableError` (`AUDIT_UNAVAILABLE`): the operation must not run. A

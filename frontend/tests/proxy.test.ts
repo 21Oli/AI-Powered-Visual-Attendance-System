@@ -108,6 +108,12 @@ describe("proxy allowlist", () => {
     },
     {
       method: "POST",
+      path: "api/v1/attendance/EMP-1/check-in",
+      upstream: `${BACKEND}/api/v1/attendance/EMP-1/check-in`,
+      status: 201,
+    },
+    {
+      method: "POST",
       path: "api/v1/attendance/EMP-1/checkout",
       upstream: `${BACKEND}/api/v1/attendance/EMP-1/checkout`,
       status: 201,
@@ -154,6 +160,86 @@ describe("proxy allowlist", () => {
     );
     expect(routeModule.DELETE).toBeUndefined();
     expect(routeModule.PUT).toBeUndefined();
+  });
+});
+
+describe("proxy check-in route", () => {
+  const CHECKIN = "api/v1/attendance/EMP-1/check-in";
+
+  it("allows only POST for the check-in path", async () => {
+    const response = await call("POST", CHECKIN);
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    for (const method of ["GET", "PATCH"] as const) {
+      const refused = await call(method, CHECKIN);
+      expect(refused.status).toBe(405);
+      expect(refused.headers.get("allow")).toBe("POST");
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects invalid employee IDs for check-in", async () => {
+    for (const path of [
+      "api/v1/attendance/../check-in",
+      "api/v1/attendance/%2F/check-in",
+      "api/v1/attendance/ /check-in",
+      "api/v1/attendance/ EMP-1/check-in",
+    ]) {
+      const response = await call("POST", path);
+      expect(response.status).toBe(404);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("re-encodes a valid employee ID once for check-in", async () => {
+    await call("POST", "api/v1/attendance/EMP 1/check-in");
+    const [url] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe(`${BACKEND}/api/v1/attendance/EMP%201/check-in`);
+  });
+
+  it("forwards the session cookie and Origin unchanged", async () => {
+    const origin = "https://attendance.test.invalid";
+    await call("POST", CHECKIN, {
+      headers: {
+        cookie: "theme=dark; va_session=the-token; other=1",
+        origin,
+        authorization: "Bearer client-token",
+      },
+    });
+    const [, init] = fetchMock.mock.calls[0] ?? [];
+    const headers = (init as RequestInit).headers as Record<string, string>;
+    expect(headers.cookie).toBe("va_session=the-token");
+    expect(headers.origin).toBe(origin);
+    expect(Object.keys(headers).sort()).toEqual(["accept", "cookie", "origin"]);
+    expect(JSON.stringify(headers)).not.toContain("dark");
+    expect(JSON.stringify(headers)).not.toContain("client-token");
+  });
+
+  it("never forwards a body for check-in", async () => {
+    await call("POST", CHECKIN, {
+      body: JSON.stringify({
+        event_id: "forged",
+        occurred_at: "2020-01-01T00:00:00Z",
+      }),
+    });
+    const [, init] = fetchMock.mock.calls[0] ?? [];
+    expect((init as RequestInit).body).toBeUndefined();
+    expect(
+      ((init as RequestInit).headers as Record<string, string>)["content-type"],
+    ).toBeUndefined();
+  });
+
+  it("keeps unrelated attendance routes rejected", async () => {
+    for (const path of [
+      "api/v1/attendance/EMP-1/check-in-extra",
+      "api/v1/attendance/EMP-1/checkin",
+      "api/v1/attendance/EMP-1/check-in/extra",
+    ]) {
+      const response = await call("POST", path);
+      expect(response.status).toBe(404);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -754,6 +840,7 @@ describe("proxy session cookie forwarding (CP6b-R)", () => {
     },
     { method: "POST", path: "api/v1/employees/EMP-1/deactivate" },
     { method: "GET", path: "api/v1/attendance" },
+    { method: "POST", path: "api/v1/attendance/EMP-1/check-in" },
     { method: "POST", path: "api/v1/attendance/EMP-1/checkout" },
   ];
 
@@ -924,6 +1011,7 @@ describe("proxy Origin forwarding for authenticated mutations (CP6b-R2)", () => 
       body: JSON.stringify({ full_name: "New Name" }),
     },
     { method: "POST", path: "api/v1/employees/EMP-1/deactivate" },
+    { method: "POST", path: "api/v1/attendance/EMP-1/check-in" },
     { method: "POST", path: "api/v1/attendance/EMP-1/checkout" },
   ];
 

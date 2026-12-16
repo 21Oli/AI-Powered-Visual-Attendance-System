@@ -1,6 +1,6 @@
 """P5.4.10 authorization-policy unit tests (offline, no app, no database).
 
-Locks the approved owner matrix exactly: four roles, eight permissions, no
+Locks the approved owner matrix exactly: four roles, nine permissions, no
 inheritance, no wildcard, no default grant, and an immutable mapping.
 """
 
@@ -35,6 +35,7 @@ EXPECTED = {
         "employees:update",
         "employees:deactivate",
         "attendance:read",
+        "attendance:check_in",
         "attendance:checkout",
         "audit:read",
         "users:manage",
@@ -44,11 +45,13 @@ EXPECTED = {
         "employees:create",
         "employees:update",
         "attendance:read",
+        "attendance:check_in",
         "attendance:checkout",
     },
     Role.OPERATOR: {
         "employees:read",
         "attendance:read",
+        "attendance:check_in",
         "attendance:checkout",
     },
     Role.AUDITOR: {
@@ -88,7 +91,7 @@ def test_role_permission_sets_are_exactly_the_approved_matrix(role: Role) -> Non
 def test_all_four_roles_and_no_others_are_covered() -> None:
     assert set(ROLE_PERMISSIONS) == set(Role)
     assert len(Role) == 4
-    assert len(ALL_PERMISSIONS) == 8
+    assert len(ALL_PERMISSIONS) == 9
 
 
 def test_every_permission_is_granted_to_at_least_one_role() -> None:
@@ -119,6 +122,7 @@ def test_admin_is_not_a_superset_by_inheritance_but_by_explicit_listing() -> Non
         (Role.AUDITOR, Permission.EMPLOYEES_CREATE),
         (Role.AUDITOR, Permission.EMPLOYEES_UPDATE),
         (Role.AUDITOR, Permission.EMPLOYEES_DEACTIVATE),
+        (Role.AUDITOR, Permission.ATTENDANCE_CHECK_IN),
         (Role.AUDITOR, Permission.ATTENDANCE_CHECKOUT),
         (Role.AUDITOR, Permission.USERS_MANAGE),
     ],

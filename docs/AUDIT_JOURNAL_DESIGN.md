@@ -110,7 +110,8 @@ malformed credentials) are system events with a null actor. There is no
 ### 2.3 Closed action vocabulary
 
 `employee.create`, `employee.update`, `employee.deactivate`,
-`attendance.checkout`, `auth.login`, `auth.logout`, `authz.denied`.
+`attendance.checkin`, `attendance.checkout`, `auth.login`, `auth.logout`,
+`authz.denied`.
 
 Deliberately absent: `audit.verify` (the verifier is read-only and writes no
 events) and `audit.rotate` (rotation evidence lives in the **manifest**, not the
@@ -120,8 +121,9 @@ unknown values.
 ### 2.4 Closed reason-code vocabulary
 
 `OK`, `AWAITING_RESULT`, `EMPLOYEE_EXISTS`, `EMPLOYEE_NOT_FOUND`,
-`EMPLOYEE_INVALID`, `EMPLOYEE_INACTIVE`, `NO_OPEN_SESSION`, `CHECKOUT_COOLDOWN`,
-`PERSISTENCE_UNCONFIRMED`, `JOURNAL_CORRUPT`, `INVALID_CREDENTIALS`,
+`EMPLOYEE_INVALID`, `EMPLOYEE_INACTIVE`, `NO_OPEN_SESSION`, `OPEN_SESSION_EXISTS`,
+`CHECKIN_COOLDOWN`, `CHECKOUT_COOLDOWN`, `PERSISTENCE_UNCONFIRMED`,
+`JOURNAL_CORRUPT`, `INVALID_CREDENTIALS`,
 `ACCOUNT_INACTIVE`, `RATE_LIMITED`, `SESSION_ABSENT`, `SESSION_INVALID`,
 `PERMISSION_DENIED`, `DATABASE_UNAVAILABLE`, `DATABASE_OUTCOME_UNKNOWN`,
 `INTERNAL_ERROR`, `VALIDATION_FAILED`.
@@ -633,7 +635,7 @@ traces.
 ## 10. Mutation audit protocol and HTTP contract
 
 Applies to `employee.create`, `employee.update`, `employee.deactivate`,
-`attendance.checkout` (and, from P5.6, user/role changes).
+`attendance.checkin`, `attendance.checkout` (and, from P5.6, user/role changes).
 
 1. **Intent**: build and durably append `outcome=uncertain`,
    `reason_code=AWAITING_RESULT`, with actor, action and target. If this write
@@ -644,7 +646,8 @@ Applies to `employee.create`, `employee.update`, `employee.deactivate`,
    * **Confirmed applied** — success was returned and (for attendance) the
      durable append returned.
    * **Confirmed not applied** — evidence proves no effect: request validation,
-     business refusal (`CheckoutRejected`, `EmployeeValidationError`), a unique
+     business refusal (`CheckinRejected`, `CheckoutRejected`,
+     `EmployeeValidationError`), a unique
      constraint rejection during `INSERT`, or a connection that could not be
      opened before any statement ran.
    * **Unknown** — everything else: commit failure, connection loss or timeout
@@ -787,7 +790,7 @@ PostgreSQL and no biometric data are required.
 | **P5.5.2** | Schema module: field types/nullability, vocabularies, metadata allowlist, size bounds, canonical serialization, SHA-256, genesis, record validation errors, `YYYY-MM-NNN` segment identity | P5.5.1 | Writer, filesystem, HTTP | 172 unit tests (schema, canonicalization, digests, tamper at record level) | All matrix rows for schema/hash pass; no I/O |
 | **P5.5.3** | Durable writer: initialization, full verification before first write, process + OS lock, append/flush/fsync, poisoning, typed errors, restricted-mode signal; **no rotation** — **implemented, awaiting review**: `src/audit_writer.py` | P5.5.2 | Rotation, manifest writes, HTTP wiring | Concurrency, poisoning, verification-before-write, crash/torn tests (57 tests) | Writer never appends to an unverified journal; ambiguous failures poison; rotation absent |
 | **P5.5.4** | `AuditService`: actor/request-ID binding, action/reason API, intent/result helpers, best-effort wrapper, safe logging — **implemented, awaiting review**: `src/audit_service.py` | P5.5.3 | Route behavior changes | Unit tests for actor/request propagation, intent/result pairing, logging redaction (40 tests) | Service can emit every event type; no secret in any output |
-| **P5.5.5** | Route integration: mandatory intent→mutate→result for the four mutations, best-effort login/logout/403, `AUDIT_UNAVAILABLE`/`AUDIT_RESULT_UNCERTAIN` handlers, startup restricted mode — **implemented, awaiting review**: `src/api_audit.py`, `src/api.py`, `src/api_login.py`, `src/api_logout.py`, `src/authz.py` | P5.5.4 | User admin, frontend, new endpoints | Endpoint tests for applied/not-applied/unknown, fail-closed, best-effort (40 tests) | No unaudited success possible; existing auth/authz behavior unchanged |
+| **P5.5.5** | Route integration: mandatory intent→mutate→result for the five mutation actions, best-effort login/logout/403, `AUDIT_UNAVAILABLE`/`AUDIT_RESULT_UNCERTAIN` handlers, startup restricted mode — **implemented, awaiting review**: `src/api_audit.py`, `src/api.py`, `src/api_login.py`, `src/api_logout.py`, `src/authz.py` | P5.5.4 | User admin, frontend, new endpoints | Endpoint tests for applied/not-applied/unknown, fail-closed, best-effort (40 tests) | No unaudited success possible; existing auth/authz behavior unchanged |
 | **P5.5.6** | Read-only active-journal verifier CLI — **accepted by the owner, committed in `87c73e5`**: `tools/audit_verify.py` | P5.5.3 | Rotation, deletion, manifest/archive verification | CLI tests: tamper matrix, journal bytes unchanged, no creation (38 tests) | Exit 0/1/2/3/4 correct; never writes |
 | **P5.5.7.2** | Manifest schema and integrity foundation: `ManifestEntry`, canonical hashing, manifest-chain verification, archive-reference validation — **accepted by the owner**: `src/audit_manifest.py` | P5.5.6 accepted | Manifest file I/O, sealing, archives, rotation, recovery, CLI | Schema/hash/chain/path matrix, no filesystem access (163 tests) | Exact §9.2 field set; chain and continuity rules enforced; no file read or write |
 | **P5.5.8.2** | Exclusion sweep harness: escape-aware value and key scanner over journal, manifest, archive, CLI output, logs and sanitized errors — **implemented, awaiting review**: `tests/test_audit_exclusion.py` | P5.5.8.1 | Production code | 52 tests; positive control — done | Detects every category without echoing the value |
@@ -1106,12 +1109,13 @@ never be constructed by a route.
 
 | Action | Intent | Allowed result (outcome / reason) | Explicitly forbidden |
 |---|---|---|---|
-| `employee.create` | `uncertain` / `AWAITING_RESULT` | `success`/`OK`; `error`/`EMPLOYEE_EXISTS`, `EMPLOYEE_INVALID`, `VALIDATION_FAILED`, `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN` | `denied`, `PERMISSION_DENIED`, `EMPLOYEE_NOT_FOUND`, `EMPLOYEE_INACTIVE`, checkout-only and auth-only codes |
-| `employee.update` | same | `success`/`OK`; `error`/`EMPLOYEE_NOT_FOUND`, `EMPLOYEE_INVALID`, `VALIDATION_FAILED`, `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN` | `denied`, `EMPLOYEE_EXISTS`, `EMPLOYEE_INACTIVE`, checkout-only and auth-only codes |
-| `employee.deactivate` | same | `success`/`OK`; `error`/`EMPLOYEE_NOT_FOUND`, `EMPLOYEE_INACTIVE`, `VALIDATION_FAILED`, `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN` | `denied`, `EMPLOYEE_EXISTS`, `EMPLOYEE_INVALID`, checkout-only and auth-only codes |
+| `employee.create` | `uncertain` / `AWAITING_RESULT` | `success`/`OK`; `error`/`EMPLOYEE_EXISTS`, `EMPLOYEE_INVALID`, `VALIDATION_FAILED`, `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN` | `denied`, `PERMISSION_DENIED`, `EMPLOYEE_NOT_FOUND`, `EMPLOYEE_INACTIVE`, attendance-only and auth-only codes |
+| `employee.update` | same | `success`/`OK`; `error`/`EMPLOYEE_NOT_FOUND`, `EMPLOYEE_INVALID`, `VALIDATION_FAILED`, `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN` | `denied`, `EMPLOYEE_EXISTS`, `EMPLOYEE_INACTIVE`, attendance-only and auth-only codes |
+| `employee.deactivate` | same | `success`/`OK`; `error`/`EMPLOYEE_NOT_FOUND`, `EMPLOYEE_INACTIVE`, `VALIDATION_FAILED`, `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN` | `denied`, `EMPLOYEE_EXISTS`, `EMPLOYEE_INVALID`, attendance-only and auth-only codes |
+| `attendance.checkin` | same | `success`/`OK`; `error`/`EMPLOYEE_NOT_FOUND`, `EMPLOYEE_INACTIVE`, `OPEN_SESSION_EXISTS`, `CHECKIN_COOLDOWN`, `VALIDATION_FAILED`, `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN`, `PERSISTENCE_UNCONFIRMED` | `denied`; `PERSISTENCE_UNCONFIRMED` with any other outcome; `EMPLOYEE_EXISTS`, `EMPLOYEE_INVALID`, auth-only codes |
 | `attendance.checkout` | same | `success`/`OK`; `error`/`EMPLOYEE_NOT_FOUND`, `EMPLOYEE_INACTIVE`, `NO_OPEN_SESSION`, `CHECKOUT_COOLDOWN`, `VALIDATION_FAILED`, `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN`, `PERSISTENCE_UNCONFIRMED` | `denied`; `PERSISTENCE_UNCONFIRMED` with any other outcome; `EMPLOYEE_EXISTS`, `EMPLOYEE_INVALID`, auth-only codes |
-| `auth.login` | none | `success`/`OK`; `denied`/`INVALID_CREDENTIALS`, `ACCOUNT_INACTIVE`, `RATE_LIMITED`; `error`/`DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN` (session-persistence ambiguity) | `AWAITING_RESULT`, any `correlation_id`, `PERMISSION_DENIED`, employee/checkout codes, `SESSION_*` |
-| `auth.logout` | none | `success`/`OK` (idempotent 204); `error`/`SESSION_INVALID`, `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN` | `AWAITING_RESULT`, any `correlation_id`, `denied`/`PERMISSION_DENIED`, employee/checkout/login codes |
+| `auth.login` | none | `success`/`OK`; `denied`/`INVALID_CREDENTIALS`, `ACCOUNT_INACTIVE`, `RATE_LIMITED`; `error`/`DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN` (session-persistence ambiguity) | `AWAITING_RESULT`, any `correlation_id`, `PERMISSION_DENIED`, employee/attendance codes, `SESSION_*` |
+| `auth.logout` | none | `success`/`OK` (idempotent 204); `error`/`SESSION_INVALID`, `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR`; `uncertain`/`DATABASE_OUTCOME_UNKNOWN` | `AWAITING_RESULT`, any `correlation_id`, `denied`/`PERMISSION_DENIED`, employee/attendance/login codes |
 | `authz.denied` | none | `denied`/`PERMISSION_DENIED` only | every other reason; every other outcome; any `correlation_id`; a null actor |
 
 Cross-cutting rules P5.5.4 must also enforce:
@@ -1119,14 +1123,15 @@ Cross-cutting rules P5.5.4 must also enforce:
 * `outcome=denied` only for `auth.login` and `authz.denied`; mutation refusals
   are `error`, never `denied` (a mutation is not attempted when RBAC denies it —
   that is an `authz.denied` event).
-* `AWAITING_RESULT` only as the intent of the four mutation actions, always with
+* `AWAITING_RESULT` only as the intent of the five mutation actions, always with
   `outcome=uncertain` and no `correlation_id`.
 * `DATABASE_OUTCOME_UNKNOWN` always `uncertain` (decision 7); never `success`,
   `denied` or `error`.
-* `PERSISTENCE_UNCONFIRMED` only for `attendance.checkout` and always
-  `uncertain`.
+* `PERSISTENCE_UNCONFIRMED` only for `attendance.checkin` and
+  `attendance.checkout`, and always `uncertain`.
 * `OK` only with `success` (also schema-enforced); `PERMISSION_DENIED` only for
-  `authz.denied`; `EMPLOYEE_*` only for the three employee actions and checkout;
+  `authz.denied`; `EMPLOYEE_*` only for the three employee actions and attendance
+  actions; `OPEN_SESSION_EXISTS`/`CHECKIN_COOLDOWN` only check-in;
   `NO_OPEN_SESSION`/`CHECKOUT_COOLDOWN` only checkout;
   `INVALID_CREDENTIALS`/`ACCOUNT_INACTIVE`/`RATE_LIMITED` only login;
   `SESSION_ABSENT`/`SESSION_INVALID` only logout.
@@ -1140,8 +1145,9 @@ Cross-cutting rules P5.5.4 must also enforce:
 * A logout request with no session cookie produces **no** audit event (204
   unchanged, nothing happened); a cookie that resolves to no valid session is
   `auth.logout`/`error`/`SESSION_INVALID` (best-effort).
-* Target types: `employee` + id for the three employee actions and checkout;
-  checkout may add `journal_event_id` metadata when known; `account` + user id
+* Target types: `employee` + id for the three employee actions and attendance
+  actions; check-in/check-out may add `journal_event_id` metadata when known;
+  `account` + user id
   on successful login, `account` + `null` on every login failure (decision 1);
   `account` + user id for an authenticated logout, `null`/`null` for a
   pre-session logout; `null`/`null` plus `endpoint`/`method`/`http_status=403`
@@ -1423,7 +1429,8 @@ rules, and validated **before** the append: mutation results per action, login
 results, logout results, and the single `authz.denied` pair. An intent is only
 `uncertain`/`AWAITING_RESULT` with no correlation. `denied` exists only for
 `auth.login` and `authz.denied`; `JOURNAL_CORRUPT` is never emitted;
-`PERSISTENCE_UNCONFIRMED` is checkout-only and always `uncertain`;
+`PERSISTENCE_UNCONFIRMED` is attendance-only (check-in/check-out) and always
+`uncertain`;
 `DATABASE_OUTCOME_UNKNOWN` is always `uncertain`; `PERMISSION_DENIED` only for
 `authz.denied`. Unknown actions, outcomes or reason codes, and the wrong Python
 types, are refused rather than coerced.
@@ -1463,7 +1470,8 @@ rather than a concrete path; that remains a P5.5.5 route obligation.
   and request ID.
 * Applied → `success`/`OK`; not applied → `error` + the matching reason; unknown
   → `uncertain`/`DATABASE_OUTCOME_UNKNOWN` (or `PERSISTENCE_UNCONFIRMED` for
-  checkout). The three states are never conflated, and an unknown result is
+  attendance check-in/check-out). The three states are never conflated, and an
+  unknown result is
   never reported as success or failure.
 * Result-write failure after an applied or unknown mutation raises
   `AuditResultUncertainError` (`AUDIT_RESULT_UNCERTAIN`): the mutation may have
@@ -1488,7 +1496,7 @@ event contents or metadata values, and never changes the caller's response.
 `tests/test_audit_service.py`: 40 offline tests in temporary directories —
 actor/request-ID projection and validation; intent construction and rejection
 of standalone actions, missing actors and invalid targets; every
-`(outcome, reason)` pair for all four mutation actions plus login and logout
+`(outcome, reason)` pair for all five mutation actions plus login and logout
 (320 + 80 + 80 combinations) against the approved tables; applied,
 not-applied and unknown results; correlation and one-result-per-intent; metadata
 allowlist, types and bounds; login-failure username omission; denied metadata;
@@ -1537,7 +1545,7 @@ database-table change or frontend work is included. P5.5.6 was not started.
 
 ### 19.2 Restricted-mode behaviour
 
-* The four audited mutations answer the exact `503` envelope
+* The five audited mutations answer the exact `503` envelope
   `AUDIT_UNAVAILABLE` ("The operation was not attempted because it could not be
   audited.") **before** the business service, repository or attendance journal
   is touched.
@@ -1557,21 +1565,24 @@ with the already-validated `AuthenticatedPrincipal`, so the actor is `user_id` +
 
 ### 19.4 Mandatory mutation ordering
 
-`POST /employees`, `PATCH /employees/{id}`, `POST /employees/{id}/deactivate`
-and `POST /attendance/{id}/checkout` follow: authenticate/RBAC → target sanity →
-`begin_mutation` (durable intent) → existing business call → classified result.
+`POST /employees`, `PATCH /employees/{id}`, `POST /employees/{id}/deactivate`,
+`POST /attendance/{id}/check-in` and `POST /attendance/{id}/checkout` follow:
+authenticate/RBAC → target sanity → `begin_mutation` (durable intent) → existing
+business call → classified result.
 
 * Success → `record_applied` (`success`/`OK`), response unchanged.
 * Confirmed not applied → `record_not_applied` with the matching reason:
   validation (`EMPLOYEE_INVALID`/`VALIDATION_FAILED`), business refusal
   (`EMPLOYEE_EXISTS`, `EMPLOYEE_NOT_FOUND`, `EMPLOYEE_INACTIVE`,
-  `NO_OPEN_SESSION`, `CHECKOUT_COOLDOWN`), `DatabaseUnavailableError`
+  `OPEN_SESSION_EXISTS`, `CHECKIN_COOLDOWN`, `NO_OPEN_SESSION`,
+  `CHECKOUT_COOLDOWN`), `DatabaseUnavailableError`
   (`DATABASE_UNAVAILABLE`: the connection could not be opened) or a corrupt
-  attendance journal (`DATABASE_UNAVAILABLE`); checkout input rejection is
+  attendance journal (`DATABASE_UNAVAILABLE`); attendance input rejection is
   `VALIDATION_FAILED`; attendance persistence uncertainty is
   `PERSISTENCE_UNCONFIRMED`.
 * Unknown → `record_unknown` with `DATABASE_OUTCOME_UNKNOWN` (or
-  `PERSISTENCE_UNCONFIRMED` for checkout); a driver exception is never assumed
+  `PERSISTENCE_UNCONFIRMED` for attendance check-in/checkout); a driver exception
+  is never assumed
   to mean rollback. A database-shaped unknown answers `503 DATABASE_UNAVAILABLE`
   with "The operation's outcome could not be confirmed; it may or may not have
   been applied."; a non-database programming error is recorded as unknown and

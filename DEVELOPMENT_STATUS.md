@@ -12,7 +12,7 @@ Updated after every verified step — never ahead of implementation.
 | --- | --- | --- |
 | 1 | Computer Vision Core (Steps 01–15) | Complete — Steps 14/15 carried known limitations (empirical CV evaluation BLOCKED on consented labelled data) |
 | 2 | Attendance / business rules | Complete (previously recorded; unchanged by this reconciliation) |
-| 3 | PostgreSQL + FastAPI | Complete — **eight endpoints at the Phase 3 checkpoint** (Step 40). That count describes Phase 3 only and was superseded by the current surface: Phase 5 added three authentication and four user-administration routes, so the shipped API is **15 routes** (`README.md` §Route inventory, `docs/API_REFERENCE.md`). The Phase 3 implementation and test results are unchanged |
+| 3 | PostgreSQL + FastAPI | Complete — **eight endpoints at the Phase 3 checkpoint** (Step 40). That count describes Phase 3 only and was superseded by the current surface: later work added operator check-in plus three authentication and four user-administration routes, so the shipped API is **16 routes** (`README.md` §Route inventory, `docs/API_REFERENCE.md`). The Phase 3 implementation and test results are unchanged |
 | 4 | Web dashboard | Complete — Phase 4 acceptance recorded at Step 50 (P4.9) |
 | 5 | Security / RBAC / audit | Complete — owner-accepted 2026-11-20 with disclosed limitations; real-PostgreSQL Tier-2 concurrency **BLOCKED** |
 | 6 | Docker / deployment | **COMPLETE — ACCEPTED WITH FINDINGS (2026-11-27)** |
